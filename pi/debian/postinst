@@ -38,11 +38,21 @@ if [ "$1" = configure ]; then
     echo
     echo "PiLink is installed and running."
     echo "  USB:        plug the phone/tablet into a USB-A port of the Pi and open the PiLink app."
-    if command -v tailscale >/dev/null 2>&1 && ip=$(tailscale ip -4 2>/dev/null | head -1) && [ -n "$ip" ]; then
-        echo "  Tailscale:  address $ip, port $port, PIN $pin"
-    else
-        echo "  Tailscale:  not connected. Install it (curl -fsSL https://tailscale.com/install.sh | sh"
-        echo "              && sudo tailscale up), then use this Pi's Tailscale IP, port $port, PIN $pin"
+    if command -v tailscale >/dev/null 2>&1; then
+        ip=$(tailscale ip -4 2>/dev/null | head -1 || true)
+        if [ -n "$ip" ]; then
+            echo "  Tailscale:  address $ip, port $port, PIN $pin"
+        else
+            echo "  Tailscale:  log in once with 'sudo tailscale up', then use this Pi's Tailscale IP, port $port, PIN $pin"
+        fi
+    elif grep -q '^NET_LISTEN=off' "$CONF"; then
+        echo "  Tailscale:  network access is off (NET_LISTEN=off in $CONF)."
+    elif [ -d /run/systemd/system ]; then
+        systemd-run --quiet --no-block --collect --unit=pilink-tailscale-install \
+            /bin/sh /usr/lib/pilink/install-tailscale.sh 2>/dev/null || true
+        echo "  Tailscale:  being installed in the background (journalctl -u pilink-tailscale-install -f)."
+        echo "              When it is done, log in once with 'sudo tailscale up',"
+        echo "              then use this Pi's Tailscale IP, port $port, PIN $pin"
     fi
     echo "  Logs:       journalctl -u pilink -f"
 fi

@@ -32,7 +32,7 @@ cd ~ && wget https://github.com/abukhalid-io/pilink/releases/latest/download/pil
 sudo apt install ./pilink.deb
 ```
 
-Tanda `./` wajib, supaya `apt` memasang file itu (bukan mencari di internet). `apt` otomatis ikut memasang yang dibutuhkan (`python3-usb`, `wayvnc`, `x11vnc`, `pulseaudio-utils`, `ffmpeg`, `v4l2loopback-dkms` + header kernel), lalu menyalakan layanan systemd `pilink` (otomatis jalan setiap boot). Di akhir ditampilkan alamat Tailscale, port, dan PIN.
+Tanda `./` wajib, supaya `apt` memasang file itu (bukan mencari di internet). `apt` otomatis ikut memasang yang dibutuhkan (`python3-usb`, `wayvnc`, `x11vnc`, `pulseaudio-utils`, `ffmpeg`, `curl`, `v4l2loopback-dkms` + header kernel), lalu menyalakan layanan systemd `pilink` (otomatis jalan setiap boot). Kalau Tailscale belum ada, Tailscale ikut dipasang otomatis di latar belakang dari repository resminya, sesaat setelah `apt` selesai (pantau: `journalctl -u pilink-tailscale-install -f`). Di akhir ditampilkan port dan PIN.
 
 Isi paket: daemon di `/usr/lib/pilink`, perintah `pilink-sensors`, pengaturan di `/etc/pilink/pilink.conf`.
 
@@ -88,11 +88,12 @@ Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camer
 
 ### Lewat Tailscale (tanpa kabel)
 
-1. Pasang Tailscale di Pi (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`) dan di tablet (Play Store), akun yang sama.
-2. Pasang (atau pasang ulang) `pilink.deb`. Di akhir tampil alamat Tailscale Pi, port (7777), dan PIN 6 angka. Lihat lagi kapan saja: `sudo grep PIN /etc/pilink/pilink.conf`.
-3. Di app: **Sambung lewat jaringan** → isi alamat, port, PIN.
+1. Di Pi, Tailscale sudah ikut terpasang bersama `pilink.deb`. Login sekali saja: `sudo tailscale up`, lalu buka link yang muncul dan masuk ke akun Tailscale Anda.
+2. Di tablet: pasang Tailscale dari Play Store, login dengan akun yang sama.
+3. Lihat alamat Pi: `tailscale ip -4` (contoh `100.x.y.z`). PIN 6 angka: `sudo grep PIN /etc/pilink/pilink.conf`. Port: 7777.
+4. Di app: **Sambung lewat jaringan** → isi alamat, port, PIN.
 
-`pilinkd` hanya mendengarkan di alamat Tailscale Pi (bukan Wi‑Fi/LAN). Ubah di `/etc/pilink/pilink.conf`: `NET_LISTEN=off` mematikannya, atau isi IP tertentu. PIN salah ditolak dengan jeda 2 detik. Lalu lintas sudah terenkripsi oleh Tailscale.
+`pilinkd` hanya mendengarkan di alamat Tailscale Pi (bukan Wi‑Fi/LAN). Ubah di `/etc/pilink/pilink.conf`: `NET_LISTEN=off` mematikannya, atau isi IP tertentu. PIN salah ditolak dengan jeda 2 detik. Lalu lintas sudah terenkripsi oleh Tailscale. Kalau `NET_LISTEN=off`, pemasangan ulang paket tidak memasang Tailscale. `apt purge pilink` tidak menghapus Tailscale (hapus sendiri: `sudo apt purge tailscale`).
 
 | Gerakan | Mode sentuh | Mode trackpad |
 |---|---|---|
