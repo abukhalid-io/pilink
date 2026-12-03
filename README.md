@@ -137,3 +137,7 @@ Contoh baris sensor: `{"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "ac
 Build: `cd app && flutter build apk --release`. Butuh Flutter 3.47+ (pakai `SurfaceProducer`).
 
 Gambar desktop memakai ZRLE (terkompresi zlib), jadi cukup ringan untuk Tailscale. Batasan: belum ada clipboard atau keyboard Bluetooth; rotasi kamera dihitung saat kamera dinyalakan.
+
+## Lisensi
+
+MIT. Lihat [LICENSE](LICENSE).
