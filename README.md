@@ -22,8 +22,10 @@ Pi memakai adaptornya sendiri (5V 5A). Tablet tidak bisa memberi daya ke Pi 5.
 
 **Syarat:**
 - Raspberry Pi 5 (Pi 4 kemungkinan juga bisa) dengan **Raspberry Pi OS Bookworm desktop** (64-bit disarankan). Distro lain berbasis Debian/apt mungkin jalan, tapi belum dicoba.
-- Sudah login ke desktop (layar yang diremote adalah sesi desktop itu).
+- Sudah login ke desktop (layar yang diremote adalah sesi desktop itu). Pi tanpa monitor: lihat [Pi tanpa monitor](#pi-tanpa-monitor-headless).
 - Internet saat instalasi (untuk `apt`).
+
+Setelah terpasang, PiLink jalan sendiri setiap Pi menyala. Pemakaian sehari-hari cukup colok kabel: Pi yang mendeteksi tablet, lalu tablet menawarkan membuka PiLink. Tidak ada langkah "cari perangkat" di tablet.
 
 **1. Unduh dan pasang paket.** Buka Terminal di Pi:
 
@@ -62,6 +64,38 @@ ffplay /dev/video42            # lihat kamera tablet (saat kamera dinyalakan di 
 sudo apt remove pilink         # hapus program, pengaturan + PIN disimpan
 sudo apt purge pilink          # hapus semuanya
 ```
+
+### Pi tanpa monitor (headless)
+
+PiLink membagikan desktop yang sedang aktif di Pi. Tanpa monitor, desktop itu harus tetap menyala sendiri. Belum diuji di Pi asli.
+
+**a. Siapkan SD card dengan SSH aktif.** Di Raspberry Pi Imager pilih *Raspberry Pi OS (64-bit)* (versi desktop), lalu di *Edit Settings* isi nama pengguna + kata sandi, Wi‑Fi, dan di tab *Services* centang **Enable SSH**.
+
+**b. Masuk dari laptop dan pasang PiLink:**
+
+```bash
+ssh <nama-pengguna>@raspberrypi.local
+wget https://github.com/abukhalid-io/pilink/releases/latest/download/pilink.deb
+sudo apt install ./pilink.deb
+```
+
+**c. Login otomatis ke desktop** (bawaan Raspberry Pi OS desktop, tapi pastikan):
+
+```bash
+sudo raspi-config nonint do_boot_behaviour B4    # B4 = Desktop Autologin
+```
+
+**d. Resolusi layar virtual**, dipakai saat tidak ada monitor:
+
+```bash
+sudo raspi-config
+```
+
+Pilih *Display Options* → *VNC Resolution* → misalnya `1280x720`, lalu *Finish*.
+
+**e. Reboot** (`sudo reboot`). Setelah ini SSH tidak dibutuhkan lagi: colok kabel tablet ke Pi, PiLink terbuka sendiri.
+
+Kalau app menampilkan "No desktop session on the Pi", berarti desktop belum menyala: ulangi langkah c dan d, lalu reboot.
 
 **Pasang dari kode sumber** (untuk developer, atau tanpa halaman Releases):
 
