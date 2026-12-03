@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Must match AOA_STRINGS in pi/pilinkd.py -->
+<resources>
+    <usb-accessory manufacturer="PiLink" model="PiLinkRemote" version="1.0" />
+</resources>

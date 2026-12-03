@@ -1,0 +1,9 @@
+tests/build/
+__pycache__/
+CONTEXT.xml
+graphify-out/
+*.apk
+local.properties
+*.jks
+*.keystore
+key.properties

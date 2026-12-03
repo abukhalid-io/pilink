@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Read the tablet's sensors on the Pi.
+
+  pilink-sensors            stream every reading as a JSON line (Ctrl+C to stop)
+  pilink-sensors --latest   print the latest value of each sensor once
+
+From your own program: read /run/pilink/sensors.json, or connect to the UNIX socket
+/run/pilink/sensors.sock and read JSON lines like
+  {"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "t": 1764720000000}
+"""
+import json
+import socket
+import sys
+
+if "--latest" in sys.argv:
+    try:
+        with open("/run/pilink/sensors.json") as f:
+            print(json.dumps(json.load(f), indent=2))
+    except FileNotFoundError:
+        sys.exit("No sensor data yet. Turn on Sensors in the PiLink app.")
+    sys.exit(0)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    s.connect("/run/pilink/sensors.sock")
+except OSError:
+    sys.exit("PiLink is not running (sudo systemctl start pilink).")
+try:
+    for line in s.makefile():
+        sys.stdout.write(line)
+        sys.stdout.flush()
+except KeyboardInterrupt:
+    pass

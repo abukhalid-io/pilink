@@ -1,0 +1,690 @@
+#!/usr/bin/env python3
+"""PiLink daemon: lets an Android phone/tablet control this Raspberry Pi over a USB cable,
+or over Tailscale.
+
+Over USB the phone is put into Android Open Accessory (AOA) mode; over Tailscale the app
+connects to TCP port 7777 on the Pi's Tailscale address and must first send the PIN from
+/etc/pilink/pilink.conf. Either way the app and this daemon then exchange framed messages.
+Several channels share the link; the app opens each one by service name:
+
+  vnc      desktop screen + mouse/keyboard (localhost-only VNC server, started on demand)
+  audio    Pi sound output -> tablet speaker (raw PCM s16le 48 kHz stereo)
+  mic      tablet microphone -> a "Tablet-Mic-PiLink" input on the Pi (PCM s16le 48 kHz mono)
+  sensors  tablet sensor readings as JSON lines -> /run/pilink/sensors.sock and sensors.json
+  camera   tablet camera as H.264 -> the "Tablet Camera (PiLink)" webcam, /dev/video42
+           (opened as "camera:<rotation>", rotation in degrees clockwise)
+
+Frame format (both directions): type u8, channel u8, length u16 big-endian, payload.
+"""
+import glob
+import hmac
+import json
+import logging
+import os
+import queue
+import select
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+OPEN, DATA, CLOSE, ERROR, HELLO = 1, 2, 3, 4, 5
+MAX_PAYLOAD = 16000
+HEADER = struct.Struct(">BBH")
+
+GOOGLE_VID = 0x18D1
+AOA_PIDS = range(0x2D00, 0x2D06)
+AOA_STRINGS = ["PiLink", "PiLinkRemote", "Raspberry Pi USB remote", "1.0", "", ""]
+
+CONF_PATH = "/etc/pilink/pilink.conf"
+WAYVNC_CONF = "/etc/pilink/wayvnc.conf"
+RUN_DIR = "/run/pilink"
+CAMERA_DEV = "/dev/video42"
+
+log = logging.getLogger("pilink")
+
+
+def frame(ftype, channel, payload=b""):
+    return HEADER.pack(ftype, channel, len(payload)) + payload
+
+
+class FrameParser:
+    def __init__(self):
+        self.buf = bytearray()
+
+    def feed(self, data):
+        """Yield (type, channel, payload) for every complete frame in the buffer."""
+        self.buf += data
+        while len(self.buf) >= HEADER.size:
+            ftype, ch, n = HEADER.unpack_from(self.buf)
+            if len(self.buf) < HEADER.size + n:
+                break
+            payload = bytes(self.buf[HEADER.size:HEADER.size + n])
+            del self.buf[:HEADER.size + n]
+            yield ftype, ch, payload
+
+
+class Session:
+    """One phone connection. Transport-agnostic so it can be tested without USB.
+
+    usb_read() returns bytes (b"" on timeout) and raises on disconnect.
+    usb_write(bytes) raises when the phone does not read in time.
+    services maps a name to factory(send, closed, arg) -> object with write(bytes) and close();
+    the app opens "name" or "name:arg". The factory raises with a user-facing message when
+    the service cannot start.
+    """
+
+    def __init__(self, usb_read, usb_write, services):
+        self.usb_read = usb_read
+        self.usb_write = usb_write
+        self.services = services
+        self.wlock = threading.Lock()
+        self.channels = {}
+
+    def send(self, ftype, ch, payload=b""):
+        with self.wlock:
+            for i in range(0, max(len(payload), 1), MAX_PAYLOAD):
+                self.usb_write(frame(ftype, ch, payload[i:i + MAX_PAYLOAD]))
+
+    def _service_ended(self, ch, svc, reason=None):
+        if svc is not None and self.channels.get(ch) is svc:
+            del self.channels[ch]
+            try:
+                if reason:
+                    self.send(ERROR, ch, reason.encode("utf-8")[:MAX_PAYLOAD])
+                else:
+                    self.send(CLOSE, ch)
+            except Exception:
+                pass
+
+    def _close(self, ch):
+        svc = self.channels.pop(ch, None)
+        if svc:
+            try:
+                svc.close()
+            except Exception as e:
+                log.warning("closing channel %d: %s", ch, e)
+
+    def handle(self, ftype, ch, payload):
+        if ftype == OPEN:
+            self._close(ch)
+            name, _, arg = payload.decode("utf-8", "replace").partition(":")
+            log.info("phone opened %r on channel %d", name, ch)
+            factory = self.services.get(name)
+            holder = {}
+            try:
+                if factory is None:
+                    raise RuntimeError("unknown service: " + name)
+                svc = factory(lambda data: self.send(DATA, ch, data),
+                              lambda reason=None: self._service_ended(ch, holder.get("svc"), reason),
+                              arg)
+            except Exception as e:
+                log.warning("cannot open %r: %s", name, e)
+                self.send(ERROR, ch, str(e).encode("utf-8")[:MAX_PAYLOAD])
+                return
+            holder["svc"] = svc
+            self.channels[ch] = svc
+        elif ftype == DATA:
+            svc = self.channels.get(ch)
+            if svc:
+                try:
+                    svc.write(payload)
+                except Exception as e:
+                    log.info("channel %d write failed: %s", ch, e)
+                    self._close(ch)
+                    self.send(ERROR, ch, str(e).encode("utf-8")[:MAX_PAYLOAD])
+        elif ftype == CLOSE:
+            self._close(ch)
+
+    def run(self, pending=(), parser=None):
+        """pending/parser: frames and buffered bytes already read before the session started
+        (after a network HELLO)."""
+        parser = parser or FrameParser()
+        try:
+            for f in pending:
+                self.handle(*f)
+            while True:
+                data = self.usb_read()
+                for ftype, ch, payload in parser.feed(data):
+                    self.handle(ftype, ch, payload)
+        finally:
+            for ch in list(self.channels):
+                self._close(ch)
+
+
+# ------------------------------------------------------------- services ---
+
+class SocketService:
+    """Pipes a channel to a TCP socket (used for VNC)."""
+
+    def __init__(self, sock, send, closed, on_close=None):
+        self.sock = sock
+        self.on_close = on_close
+        threading.Thread(target=self._pump, args=(send, closed), daemon=True).start()
+
+    def _pump(self, send, closed):
+        try:
+            while True:
+                data = self.sock.recv(MAX_PAYLOAD)
+                if not data:
+                    break
+                send(data)
+        except Exception as e:
+            log.info("socket channel ended: %s", e)
+        closed()
+
+    def write(self, data):
+        self.sock.sendall(data)
+
+    def close(self):
+        self.sock.close()
+        if self.on_close:
+            self.on_close()
+            self.on_close = None
+
+
+class ProcessOutService:
+    """Sends a process's stdout to the phone (used for Pi audio -> tablet)."""
+
+    def __init__(self, cmd, send, closed, chunk=3840):
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self._pump, args=(send, closed, chunk), daemon=True).start()
+
+    def _pump(self, send, closed, chunk):
+        try:
+            while True:
+                data = self.proc.stdout.read1(chunk)
+                if not data:
+                    break
+                send(data)
+        except Exception as e:
+            log.info("process channel ended: %s", e)
+        closed()
+
+    def write(self, data):
+        pass
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+
+
+class ProcessInService:
+    """Feeds channel data to a process's stdin from its own thread, so a slow process never
+    stalls the link. Used for the camera (H.264 -> ffmpeg -> webcam)."""
+
+    def __init__(self, cmd, closed, max_chunks=200):
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.q = queue.Queue(max_chunks)
+        self.closed = closed
+        self.closing = False
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self):
+        try:
+            while True:
+                data = self.q.get()
+                if data is None:
+                    break
+                self.proc.stdin.write(data)
+                self.proc.stdin.flush()
+        except (OSError, ValueError):  # ValueError: stdin closed by close()
+            pass
+        if self.closing:
+            return
+        try:
+            rc = self.proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            return
+        err = (self.proc.stderr.read() or b"").decode(errors="replace").strip()
+        self.closed(err[-300:] or "camera process stopped (exit %d)" % rc)
+
+    def write(self, data):
+        try:
+            self.q.put_nowait(data)
+        except queue.Full:
+            pass  # the decoder is behind; it catches up at the next key frame
+
+    def close(self):
+        self.closing = True
+        try:
+            self.q.put_nowait(None)
+        except queue.Full:
+            pass
+        if self.proc.poll() is None:
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+            self.proc.terminate()
+
+
+def camera_command(rotation, device=CAMERA_DEV):
+    filters = {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(rotation, "")
+    return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
+            "-f", "h264", "-i", "pipe:0", "-vf", filters + "format=yuv420p", "-f", "v4l2", device]
+
+
+def camera_service(send, closed, arg):
+    rotation = int(arg or 0) % 360
+    if not os.path.exists(CAMERA_DEV):
+        raise RuntimeError("No virtual webcam on the Pi (%s). Run the PiLink install.sh again." % CAMERA_DEV)
+    return ProcessInService(camera_command(rotation), closed)
+
+
+class MicService:
+    """Feeds the phone's microphone into a PipeWire/Pulse pipe source and makes it the default input."""
+
+    def __init__(self, user, env):
+        self.user, self.env = user, env
+        self.fifo = os.path.join(env["XDG_RUNTIME_DIR"], "pilink-mic.fifo")
+        self.prev_default = self._pactl("get-default-source").strip()
+        self.module = self._pactl(
+            "load-module", "module-pipe-source", "source_name=pilink_mic", "file=" + self.fifo,
+            "format=s16le", "rate=48000", "channels=1",
+            "source_properties=device.description=Tablet-Mic-PiLink").strip()
+        self._pactl("set-default-source", "pilink_mic")
+        self.fd = None
+        for _ in range(20):
+            try:
+                self.fd = os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError:
+                time.sleep(0.1)
+        if self.fd is None:
+            self.close()
+            raise RuntimeError("cannot open the Pi microphone pipe")
+
+    def _pactl(self, *args):
+        return subprocess.run(as_user(self.user, self.env, ["pactl", *args]), capture_output=True,
+                              text=True, check=True, timeout=5).stdout
+
+    def write(self, data):
+        try:
+            os.write(self.fd, data)
+        except BlockingIOError:
+            pass  # nobody is recording on the Pi right now; drop the audio
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+        for args in (("set-default-source", self.prev_default), ("unload-module", self.module)):
+            if args[1]:
+                try:
+                    self._pactl(*args)
+                except Exception as e:
+                    log.warning("pactl %s: %s", args[0], e)
+
+
+class SensorHub:
+    """Latest tablet sensor values for Pi programs: a JSON file plus a socket streaming JSON lines."""
+
+    def __init__(self, run_dir=RUN_DIR):
+        os.makedirs(run_dir, exist_ok=True)
+        os.chmod(run_dir, 0o755)
+        self.json_path = os.path.join(run_dir, "sensors.json")
+        self.latest = {}
+        self.clients = []
+        self.lock = threading.Lock()
+        self.last_write = 0.0
+        if hasattr(socket, "AF_UNIX"):
+            path = os.path.join(run_dir, "sensors.sock")
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(path)
+            os.chmod(path, 0o666)
+            srv.listen(8)
+            threading.Thread(target=self._accept, args=(srv,), daemon=True).start()
+
+    def _accept(self, srv):
+        while True:
+            c, _ = srv.accept()
+            with self.lock:
+                self.clients.append(c)
+
+    def publish(self, reading):
+        line = (json.dumps(reading) + "\n").encode()
+        with self.lock:
+            self.latest[reading.get("sensor", "unknown")] = reading
+            for c in self.clients[:]:
+                try:
+                    c.sendall(line)
+                except OSError:
+                    self.clients.remove(c)
+            now = time.time()
+            if now - self.last_write >= 0.2:
+                self.last_write = now
+                tmp = self.json_path + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(self.latest, f)
+                os.replace(tmp, self.json_path)
+
+
+class SensorService:
+    def __init__(self, hub):
+        self.hub = hub
+        self.buf = b""
+
+    def write(self, data):
+        self.buf += data
+        *lines, self.buf = self.buf.split(b"\n")
+        for line in lines:
+            try:
+                self.hub.publish(json.loads(line))
+            except ValueError:
+                log.warning("bad sensor line: %r", line[:80])
+
+    def close(self):
+        pass
+
+
+# ------------------------------------------------------------ desktop / VNC ---
+
+def read_conf():
+    conf = {"USER": "", "VNC_PORT": "5901", "NET_LISTEN": "tailscale", "NET_PORT": "7777", "PIN": ""}
+    try:
+        with open(CONF_PATH) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    conf[k.strip()] = v.strip()
+    except FileNotFoundError:
+        pass
+    return conf
+
+
+def find_desktop():
+    """Return (kind, user, env) for the logged-in graphical session, or None."""
+    import pwd  # Linux only; imported here so the Session logic can be tested elsewhere
+    conf = read_conf()
+    users = [pwd.getpwnam(conf["USER"])] if conf["USER"] else [p for p in pwd.getpwall() if p.pw_uid >= 1000]
+    for p in users:
+        sockets = sorted(s for s in glob.glob(f"/run/user/{p.pw_uid}/wayland-*") if not s.endswith(".lock"))
+        if sockets:
+            env = {"XDG_RUNTIME_DIR": f"/run/user/{p.pw_uid}", "WAYLAND_DISPLAY": os.path.basename(sockets[0])}
+            return "wayland", p, env
+    for x in sorted(glob.glob("/tmp/.X11-unix/X*")):
+        owner = pwd.getpwuid(os.stat(x).st_uid)
+        if conf["USER"] and owner.pw_name != conf["USER"]:
+            continue
+        env = {"XDG_RUNTIME_DIR": f"/run/user/{owner.pw_uid}", "DISPLAY": ":" + x.rsplit("X", 1)[1]}
+        return "x11", owner, env
+    return None
+
+
+def desktop_or_fail():
+    desk = find_desktop()
+    if desk is None:
+        raise RuntimeError("No desktop session on the Pi. Log in to the Raspberry Pi desktop first.")
+    return desk
+
+
+def as_user(user, env, cmd):
+    return ["runuser", "-u", user.pw_name, "--", "env"] + [f"{k}={v}" for k, v in env.items()] + cmd
+
+
+class VncServer:
+    """Localhost-only VNC server, running while at least one phone (USB or network) uses it."""
+
+    def __init__(self):
+        self.proc = None
+        self.port = int(read_conf()["VNC_PORT"])
+        self.users = 0
+        self.lock = threading.Lock()
+
+    def open(self):
+        """Return a socket to the server; call release() when done with it."""
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+            self.users += 1
+        try:
+            return self._connect()
+        except Exception:
+            self.release()
+            raise
+
+    def release(self):
+        with self.lock:
+            self.users -= 1
+            if self.users <= 0:
+                self.users = 0
+                self._stop()
+
+    def _connect(self):
+        deadline = time.time() + 8
+        while True:
+            try:
+                return socket.create_connection(("127.0.0.1", self.port), timeout=2)
+            except OSError:
+                if self.proc.poll() is not None:
+                    err = (self.proc.stderr.read() or b"").decode(errors="replace").strip()
+                    raise RuntimeError("VNC server stopped: " + (err[-300:] or "no output"))
+                if time.time() > deadline:
+                    raise RuntimeError("VNC server did not start on port %d" % self.port)
+                time.sleep(0.3)
+
+    def _start(self):
+        kind, user, env = desktop_or_fail()
+        if kind == "wayland":
+            # No -r: the app draws its own cursor, the same way for wayvnc and x11vnc.
+            cmd = ["wayvnc", "-C", WAYVNC_CONF]
+            # A separate control socket keeps us clear of a wayvnc the user may already run.
+            helptext = subprocess.run(["wayvnc", "--help"], capture_output=True, text=True).stdout
+            if "--socket" in helptext:
+                cmd += ["-S", f"{env['XDG_RUNTIME_DIR']}/pilink-wayvnc.sock"]
+            cmd += ["127.0.0.1", str(self.port)]
+        else:
+            cmd = ["x11vnc", "-localhost", "-rfbport", str(self.port), "-nopw", "-forever",
+                   "-shared", "-quiet", "-auth", "guess", "-nocursor"]
+        log.info("starting %s VNC for %s: %s", kind, user.pw_name, " ".join(cmd))
+        self.proc = subprocess.Popen(as_user(user, env, cmd), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    def _stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.proc = None
+
+
+def make_services(vnc, hub):
+    def audio(send, closed, arg):
+        _, user, env = desktop_or_fail()
+        env = {"XDG_RUNTIME_DIR": env["XDG_RUNTIME_DIR"]}
+        sink = subprocess.run(as_user(user, env, ["pactl", "get-default-sink"]),
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+        if not sink:
+            raise RuntimeError("No sound output found on the Pi (is PipeWire running?)")
+        cmd = ["parec", "-d", sink + ".monitor", "--raw", "--format=s16le", "--rate=48000",
+               "--channels=2", "--latency-msec=20"]
+        return ProcessOutService(as_user(user, env, cmd), send, closed)
+
+    def mic(send, closed, arg):
+        _, user, env = desktop_or_fail()
+        return MicService(user, {"XDG_RUNTIME_DIR": env["XDG_RUNTIME_DIR"]})
+
+    return {
+        "vnc": lambda send, closed, arg: SocketService(vnc.open(), send, closed, on_close=vnc.release),
+        "audio": audio,
+        "mic": mic,
+        "sensors": lambda send, closed, arg: SensorService(hub),
+        "camera": camera_service,
+    }
+
+
+# ------------------------------------------------------------------- network ---
+
+def serve_network(conn, peer, services, pin):
+    """One app connected over the network: check its PIN, then run a Session on the socket."""
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    conn.settimeout(10)
+    parser = FrameParser()
+    frames = []
+    try:
+        while not frames:
+            data = conn.recv(4096)
+            if not data:
+                return
+            frames = list(parser.feed(data))
+        ftype, _, payload = frames[0]
+        if ftype != HELLO or not pin or not hmac.compare_digest(payload, pin.encode()):
+            log.warning("wrong PIN from %s", peer[0])
+            time.sleep(2)  # slows down guessing
+            conn.sendall(frame(ERROR, 0, b"Wrong PIN"))
+            # Close gently: closing with unread input sends a TCP reset, which can make the app
+            # lose the message above.
+            conn.shutdown(socket.SHUT_WR)
+            conn.settimeout(2)
+            while conn.recv(4096):
+                pass
+            return
+        log.info("app connected over the network from %s", peer[0])
+        conn.settimeout(30)  # for sends; reads below wait with select
+
+        def read():
+            if not select.select([conn], [], [], 1.0)[0]:
+                return b""
+            data = conn.recv(65536)
+            if not data:
+                raise ConnectionError("app disconnected")
+            return data
+
+        Session(read, conn.sendall, services).run(pending=frames[1:], parser=parser)
+    except (OSError, ConnectionError) as e:
+        log.info("network session from %s ended: %s", peer[0], e)
+    finally:
+        conn.close()
+
+
+def tailscale_ip():
+    try:
+        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5).stdout.split()
+        return out[0] if out else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def network_listener(services):
+    conf = read_conf()
+    mode, port, pin = conf["NET_LISTEN"], int(conf["NET_PORT"]), conf["PIN"]
+    if mode == "off":
+        return
+    if len(pin) < 6:
+        log.warning("network access is off: set a PIN of at least 6 characters in %s", CONF_PATH)
+        return
+    while True:
+        addr = tailscale_ip() if mode == "tailscale" else mode
+        if addr:
+            try:
+                srv = socket.create_server((addr, port))
+                break
+            except OSError as e:
+                log.warning("cannot listen on %s:%d: %s", addr, port, e)
+        time.sleep(15)  # Tailscale not up yet
+    log.info("listening for the app on %s:%d", addr, port)
+    while True:
+        conn, peer = srv.accept()
+        threading.Thread(target=serve_network, args=(conn, peer, services, pin), daemon=True).start()
+
+
+# ----------------------------------------------------------------------- USB ---
+
+SKIP_CLASSES = {1, 3, 7, 8, 9, 0x0E, 0xE0}  # audio, HID, printer, storage, hub, video, wireless
+
+
+def looks_like_phone(dev):
+    if dev.bDeviceClass == 9:
+        return False
+    try:
+        classes = {i.bInterfaceClass for cfg in dev for i in cfg}
+    except Exception:
+        return False
+    return bool(classes - SKIP_CLASSES)
+
+
+def switch_to_accessory(dev):
+    """Ask an Android device to re-enumerate in accessory mode. Returns True if asked."""
+    ver = dev.ctrl_transfer(0xC0, 51, 0, 0, 2, timeout=1000)
+    if len(ver) != 2 or (ver[0] | ver[1] << 8) < 1:
+        return False
+    for i, s in enumerate(AOA_STRINGS):
+        dev.ctrl_transfer(0x40, 52, 0, i, s.encode() + b"\0", timeout=1000)
+    dev.ctrl_transfer(0x40, 53, 0, 0, None, timeout=1000)
+    return True
+
+
+def run_accessory(dev, services):
+    import usb.core
+    import usb.util
+    try:
+        dev.set_configuration()
+    except usb.core.USBError:
+        pass  # already configured
+    intf = dev.get_active_configuration()[(0, 0)]
+    usb.util.claim_interface(dev, intf.bInterfaceNumber)
+    ep_in = usb.util.find_descriptor(intf, custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_IN)
+    ep_out = usb.util.find_descriptor(intf, custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT)
+
+    def usb_read():
+        try:
+            return bytes(ep_in.read(16384, timeout=1000))
+        except usb.core.USBTimeoutError:
+            return b""
+
+    def usb_write(data):
+        ep_out.write(data, timeout=3000)
+
+    log.info("phone connected in accessory mode")
+    try:
+        Session(usb_read, usb_write, services).run()
+    except usb.core.USBError as e:
+        log.info("phone disconnected: %s", e)
+    finally:
+        usb.util.dispose_resources(dev)
+
+
+def main():
+    import usb.core
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
+    services = make_services(VncServer(), SensorHub())
+    threading.Thread(target=network_listener, args=(services,), daemon=True).start()
+    asked = set()
+    log.info("PiLink daemon started, waiting for a phone on USB")
+    while True:
+        acc = usb.core.find(idVendor=GOOGLE_VID, custom_match=lambda d: d.idProduct in AOA_PIDS)
+        if acc is not None:
+            try:
+                run_accessory(acc, services)
+            except Exception as e:
+                log.warning("session error: %s", e)
+            asked.clear()
+            time.sleep(1)
+            continue
+        present = set()
+        for dev in usb.core.find(find_all=True):
+            key = (dev.bus, dev.address)
+            present.add(key)
+            if key in asked or not looks_like_phone(dev):
+                continue
+            asked.add(key)
+            try:
+                if switch_to_accessory(dev):
+                    log.info("asked %04x:%04x to switch to accessory mode", dev.idVendor, dev.idProduct)
+            except usb.core.USBError:
+                pass  # not an Android device
+        asked &= present
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

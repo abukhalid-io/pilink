@@ -1,0 +1,139 @@
+# PiLink
+
+Kontrol desktop Raspberry Pi 5 dari HP/tablet Android lewat **kabel USB**. Tidak perlu Wi‑Fi, tethering, atau mode developer.
+
+```
+Tablet (USB-C) ── kabel ── Raspberry Pi (port USB-A)
+  PiLink (Flutter)            pilinkd (systemd)
+   layar/mouse/keyboard  ⇄    wayvnc / x11vnc di 127.0.0.1:5901
+   speaker tablet        ⇐    suara Pi (PipeWire, parec)
+   mikrofon tablet       ⇒    input "Tablet-Mic-PiLink" di Pi
+   sensor tablet         ⇒    /run/pilink/sensors.json + sensors.sock
+   kamera tablet         ⇒    webcam /dev/video42 "Tablet Camera (PiLink)"
+        semua lewat satu koneksi Android Open Accessory (USB bulk),
+        atau lewat jaringan (Tailscale) dengan PIN
+```
+
+Pi memakai adaptornya sendiri (5V 5A). Tablet tidak bisa memberi daya ke Pi 5.
+
+> **Status:** sudah diuji di emulator Android dengan Pi simulasi, belum di Raspberry Pi 5 asli. Laporan berhasil/gagal sangat membantu (buka *Issue* dan sertakan `journalctl -u pilink -n 200`).
+
+## Pasang di Raspberry Pi (Linux)
+
+**Syarat:**
+- Raspberry Pi 5 (Pi 4 kemungkinan juga bisa) dengan **Raspberry Pi OS Bookworm desktop** (64-bit disarankan). Distro lain berbasis Debian/apt mungkin jalan, tapi belum dicoba.
+- Sudah login ke desktop (layar yang diremote adalah sesi desktop itu).
+- Internet saat instalasi (untuk `apt`).
+
+**1. Ambil kode.** Buka Terminal di Pi:
+
+```bash
+sudo apt update && sudo apt install -y git
+git clone https://github.com/abukhalid-io/pilink.git
+cd pilink/pi
+```
+
+Tanpa git: unduh ZIP dari halaman GitHub (**Code → Download ZIP**), ekstrak, lalu `cd pilink-main/pi`.
+
+**2. Pasang:**
+
+```bash
+sudo ./install.sh
+```
+
+Skrip ini memasang paket yang dibutuhkan (`python3-usb`, `wayvnc`, `x11vnc`, `pulseaudio-utils`, `ffmpeg`, `v4l2loopback-dkms`), menyalin daemon ke `/opt/pilink`, konfigurasi ke `/etc/pilink/pilink.conf`, lalu menyalakan layanan systemd `pilink` (otomatis jalan setiap boot). Di akhir ditampilkan alamat Tailscale, port, dan PIN.
+
+**3. Reboot sekali** (`sudo reboot`) supaya modul webcam virtual termuat. Tanpa reboot fitur lain tetap jalan.
+
+**4. Cek layanan:**
+
+```bash
+systemctl status pilink        # harus "active (running)"
+journalctl -u pilink -f        # log langsung
+```
+
+**Perintah lain:**
+
+```bash
+pilink-sensors                 # lihat sensor tablet secara langsung
+pilink-sensors --latest        # nilai terakhir tiap sensor
+sudo grep PIN /etc/pilink/pilink.conf   # lihat PIN jaringan
+ffplay /dev/video42            # lihat kamera tablet (saat kamera dinyalakan di app)
+```
+
+**Perbarui ke versi terbaru:**
+
+```bash
+cd ~/pilink && git pull && cd pi && sudo ./install.sh
+```
+
+Konfigurasi dan PIN yang sudah ada tidak ditimpa.
+
+**Hapus:**
+
+```bash
+cd ~/pilink/pi && sudo ./uninstall.sh
+```
+
+## Pasang di Android
+
+1. Unduh `PiLink.apk` dari halaman [Releases](https://github.com/abukhalid-io/pilink/releases/latest) lewat browser tablet/HP.
+2. Buka file-nya. Kalau diminta, izinkan "Instal aplikasi tidak dikenal" untuk browser itu.
+3. Colokkan kabel USB-C tablet ke port USB-A Pi. Android akan bertanya "Buka PiLink untuk aksesori USB ini?". Centang **Selalu** lalu OK.
+
+Butuh Android 7.0 ke atas.
+
+Toolbar (kiri atas, bisa dilipat): mode sentuh/trackpad · pas layar · keyboard transparan · keyboard sistem · ketik dengan suara · suara Pi · mikrofon ke Pi · sensor ke Pi · kamera ke Pi · ganti kamera depan/belakang · sambung/putus jaringan. Pilihan fitur diingat untuk sambungan berikutnya.
+
+### Kamera tablet sebagai webcam Pi
+
+Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camera (PiLink)", bisa dipakai di browser, OBS, `ffplay /dev/video42`, dll. Video H.264 1280×720 30 fps (encoder hardware tablet), di Pi di-decode `ffmpeg` ke `v4l2loopback`. `install.sh` memasang `v4l2loopback-dkms` + header kernel; kalau kamera menolak dengan "No virtual webcam", jalankan `install.sh` lagi lalu reboot.
+
+### Lewat Tailscale (tanpa kabel)
+
+1. Pasang Tailscale di Pi (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`) dan di tablet (Play Store), akun yang sama.
+2. Jalankan `sudo ./install.sh` (lagi). Di akhir tampil alamat Tailscale Pi, port (7777), dan PIN 6 angka. Lihat lagi kapan saja: `sudo grep PIN /etc/pilink/pilink.conf`.
+3. Di app: **Sambung lewat jaringan** → isi alamat, port, PIN.
+
+`pilinkd` hanya mendengarkan di alamat Tailscale Pi (bukan Wi‑Fi/LAN). Ubah di `/etc/pilink/pilink.conf`: `NET_LISTEN=off` mematikannya, atau isi IP tertentu. PIN salah ditolak dengan jeda 2 detik. Lalu lintas sudah terenkripsi oleh Tailscale.
+
+| Gerakan | Mode sentuh | Mode trackpad |
+|---|---|---|
+| Ketuk | klik kiri di titik itu | klik kiri di posisi kursor |
+| Geser 1 jari | geser tampilan (saat di-zoom) | gerakkan kursor |
+| Tekan lama | klik kanan | klik kanan |
+| Tekan lama lalu geser | seret (klik kiri ditahan) | seret |
+| Cubit 2 jari | zoom in/out | zoom in/out |
+| Geser 2 jari | gulir | gulir |
+| Ketuk 2 jari | klik kanan | klik kanan |
+
+Keyboard transparan: Shift/Ctrl/Alt/Win berlaku untuk tombol berikutnya. Fn mengubah angka jadi F1–F12 dan panah jadi Home/End/PgUp/PgDn. Tekan lama ⌄ untuk mengganti tingkat transparansi. Tombol huruf dan ⌫ berulang saat ditahan.
+
+## Cara kerja
+
+1. `pilinkd` memantau USB. Perangkat yang tampak seperti HP diminta masuk mode Android Open Accessory dengan nama `PiLink / PiLinkRemote`.
+2. Android membuka PiLink. Aplikasi membuka saluran `vnc`, lalu `audio`, `mic`, dan `sensors` sesuai pilihan.
+3. `pilinkd` menyalakan `wayvnc` (Wayland) atau `x11vnc` (X11) sebagai pengguna desktop, hanya di `127.0.0.1:5901`. Saat kabel dicabut, servernya dimatikan.
+4. Suara diambil dari monitor output default PipeWire (`parec`). Mikrofon tablet masuk lewat `module-pipe-source` dan dijadikan input default selama tersambung. Setelah itu input default dikembalikan.
+
+Frame di kedua arah: `type u8, channel u8, length u16 big-endian, payload`. Tipe: 1 OPEN, 2 DATA, 3 CLOSE, 4 ERROR, 5 HELLO (PIN, frame pertama lewat jaringan). Saluran: 1 vnc, 2 audio, 3 mic, 4 sensors, 5 camera (`camera:<rotasi>`). ERROR di saluran 0 = seluruh koneksi ditolak.
+
+Contoh baris sensor: `{"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "accuracy": 3, "t": 1764720000000}`
+
+**Keamanan:** siapa pun yang memasang aplikasi PiLink dan mencolok kabel ke Pi bisa mengontrol desktop tanpa kata sandi. Selama sesi berjalan, pengguna lain di Pi itu juga bisa membuka `127.0.0.1:5901`.
+
+## Struktur
+
+- `pi/`: daemon Python, `install.sh`, unit systemd, `pilink-sensors`.
+- `app/`: aplikasi Flutter. UI, gestur, zoom, dan keyboard ada di `lib/`. USB accessory, klien VNC, render ke Texture, audio, mic, sensor, dan input suara ada di `android/app/src/main/java/` (`com.pilink.remote.core` = protokol + VNC).
+- `tests/run_e2e.py`: uji tanpa hardware. Klien Java ⇄ `pilinkd.Session` ⇄ server VNC palsu (Raw, semua sub-encoding ZRLE, CopyRect), audio palsu, sensor hub, cek PIN jaringan.
+- `tests/fake_pi.py`: Pi simulasi (PIN 123456) untuk menguji APK di emulator; kamera di-decode ke `tests/build/camera.png`:
+  ```
+  python tests/fake_pi.py
+  adb reverse tcp:7777 tcp:7777
+  ```
+  lalu di app: Sambung lewat jaringan → `127.0.0.1`, `7777`, `123456`.
+
+Build: `cd app && flutter build apk --release`. Butuh Flutter 3.47+ (pakai `SurfaceProducer`).
+
+Gambar desktop memakai ZRLE (terkompresi zlib), jadi cukup ringan untuk Tailscale. Batasan: belum ada clipboard atau keyboard Bluetooth; rotasi kamera dihitung saat kamera dinyalakan.
