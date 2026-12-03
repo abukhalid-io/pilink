@@ -13,7 +13,11 @@ if [ "$1" = configure ]; then
     # pilink.conf is not a conffile because the PIN is generated here per Pi.
     [ -f "$CONF" ] || install -m 600 /usr/share/pilink/pilink.conf "$CONF"
     chmod 600 "$CONF"
-    for key in NET_LISTEN=tailscale NET_PORT=7777 PIN=; do
+    # Before 0.4.0 "tailscale" was the default, not a choice; move those Pis to the new default.
+    if [ -n "$2" ] && dpkg --compare-versions "$2" lt 0.4.0; then
+        sed -i 's/^NET_LISTEN=tailscale$/NET_LISTEN=all/' "$CONF"
+    fi
+    for key in NET_LISTEN=all NET_PORT=7777 PIN=; do
         grep -q "^${key%%=*}=" "$CONF" || echo "$key" >> "$CONF"
     done
     if grep -q '^PIN=$' "$CONF"; then
@@ -38,6 +42,9 @@ if [ "$1" = configure ]; then
     echo
     echo "PiLink is installed and running."
     echo "  USB:        plug the phone/tablet into a USB-A port of the Pi and open the PiLink app."
+    if grep -q '^NET_LISTEN=all' "$CONF"; then
+        echo "  Wi-Fi:      in the app tap 'Cari Pi', choose this Pi ($(hostname)), PIN $pin"
+    fi
     if command -v tailscale >/dev/null 2>&1; then
         ip=$(tailscale ip -4 2>/dev/null | head -1 || true)
         if [ -n "$ip" ]; then

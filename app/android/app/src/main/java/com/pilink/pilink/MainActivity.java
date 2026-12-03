@@ -23,6 +23,7 @@ import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 
+import com.pilink.remote.core.Discovery;
 import com.pilink.remote.core.Link;
 import com.pilink.remote.core.RfbClient;
 
@@ -160,6 +161,27 @@ public class MainActivity extends FlutterActivity {
                 prefs.edit().putString("net_host", host).putInt("net_port", port).putString("net_pin", pin).apply();
                 connectNet(host, port, pin);
                 result.success(null);
+                break;
+            }
+            case "scan": {
+                String saved = prefs.getString("net_host", "");
+                int port = prefs.getInt("net_port", 7777);
+                new Thread(() -> {
+                    List<Map<String, Object>> out = new ArrayList<>();
+                    try {
+                        List<String> hosts = saved.isEmpty() ? new ArrayList<>() : java.util.Collections.singletonList(saved);
+                        for (Discovery.Found f : Discovery.scan(hosts, port, 1500)) {
+                            Map<String, Object> m = new HashMap<>();
+                            m.put("name", f.name);
+                            m.put("host", f.host);
+                            m.put("port", f.port);
+                            out.add(m);
+                        }
+                    } catch (IOException e) {
+                        android.util.Log.w("PiLink", "search failed", e);
+                    }
+                    main.post(() -> result.success(out));
+                }, "pilink-scan").start();
                 break;
             }
             case "disconnect":

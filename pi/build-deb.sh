@@ -3,7 +3,7 @@
 #   sh build-deb.sh
 set -e
 cd "$(dirname "$0")"
-VERSION=0.3.2
+VERSION=0.4.0
 OUT=build/pilink_${VERSION}_all.deb
 
 R=$(mktemp -d)   # outside the source tree, so file modes are kept even on a Windows/WSL drive

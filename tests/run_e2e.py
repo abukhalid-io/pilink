@@ -234,6 +234,19 @@ def test_camera_command():
     print("camera command ok")
 
 
+def test_discovery(java, classes):
+    """The app's search (Java Discovery) asks a remembered address; pilinkd's responder answers."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    ds = pilinkd.discovery_socket("127.0.0.1", port)
+    threading.Thread(target=pilinkd.discovery_responder, args=(ds, port), daemon=True).start()
+    rc = subprocess.call([java, "-cp", classes, "DiscoveryCheck", "127.0.0.1", str(port), socket.gethostname()], timeout=30)
+    assert rc == 0, "the app's search did not find the Pi"
+    print("discovery ok")
+
+
 def listener():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -256,8 +269,10 @@ def main():
     java = os.path.join(jdk, "bin", "java") if jdk else "java"
     out = os.path.join(ROOT, "tests", "build")
     core = os.path.join(ROOT, "app", "android", "app", "src", "main", "java", "com", "pilink", "remote", "core")
-    subprocess.check_call([javac, "-d", out, os.path.join(core, "Link.java"),
-                           os.path.join(core, "RfbClient.java"), os.path.join(ROOT, "tests", "Harness.java")])
+    subprocess.check_call([javac, "-d", out, os.path.join(core, "Link.java"), os.path.join(core, "RfbClient.java"),
+                           os.path.join(core, "Discovery.java"), os.path.join(ROOT, "tests", "Harness.java"),
+                           os.path.join(ROOT, "tests", "DiscoveryCheck.java")])
+    test_discovery(java, out)
     dump = os.path.join(run_dir, "pixels.bin")
     rc = subprocess.call([java, "-cp", out, "Harness", str(link_srv.getsockname()[1]), dump], timeout=30)
     print("server saw:", events)

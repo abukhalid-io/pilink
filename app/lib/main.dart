@@ -21,7 +21,9 @@ class PiLinkApp extends StatelessWidget {
     return MaterialApp(
       title: 'PiLink',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFC51A4A), brightness: Brightness.dark)),
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFC51A4A), brightness: Brightness.dark),
+      ),
       home: const RemotePage(),
     );
   }
@@ -72,7 +74,10 @@ class _RemotePageState extends State<RemotePage> {
       }
       if (v.length > common) _link.type(v.substring(common));
     }
-    _ime.value = const TextEditingValue(text: _sentinel, selection: TextSelection.collapsed(offset: _sentinel.length));
+    _ime.value = const TextEditingValue(
+      text: _sentinel,
+      selection: TextSelection.collapsed(offset: _sentinel.length),
+    );
   }
 
   Future<void> _voice() async {
@@ -95,58 +100,66 @@ class _RemotePageState extends State<RemotePage> {
       resizeToAvoidBottomInset: false,
       body: !_ready
           ? const SizedBox()
-          : Stack(children: [
-              ValueListenableBuilder<Size?>(
-                valueListenable: _link.screenSize,
-                builder: (context, size, _) => size == null
-                    ? const SizedBox()
-                    : RemoteView(key: _remoteKey, link: _link, screen: size, mode: _mode),
-              ),
-              ValueListenableBuilder<String?>(
-                valueListenable: _link.status,
-                builder: (context, text, _) => text == null
-                    ? const SizedBox()
-                    : Container(
-                        color: Colors.black.withValues(alpha: 0.7),
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.all(48),
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 20)),
-                          const SizedBox(height: 24),
-                          FilledButton.icon(
-                            icon: const Icon(Icons.lan),
-                            label: const Text('Sambung lewat jaringan (Tailscale)'),
-                            onPressed: _netDialog,
+          : Stack(
+              children: [
+                ValueListenableBuilder<Size?>(
+                  valueListenable: _link.screenSize,
+                  builder: (context, size, _) =>
+                      size == null ? const SizedBox() : RemoteView(key: _remoteKey, link: _link, screen: size, mode: _mode),
+                ),
+                ValueListenableBuilder<String?>(
+                  valueListenable: _link.status,
+                  builder: (context, text, _) => text == null
+                      ? const SizedBox()
+                      : Container(
+                          color: Colors.black.withValues(alpha: 0.7),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.all(48),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                text,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white, fontSize: 20),
+                              ),
+                              const SizedBox(height: 24),
+                              FilledButton.icon(
+                                icon: const Icon(Icons.wifi_find),
+                                label: const Text('Cari Pi (Wi‑Fi / Tailscale)'),
+                                onPressed: _netDialog,
+                              ),
+                            ],
                           ),
-                        ]),
-                      ),
-              ),
-              Positioned(
-                left: -1000,
-                child: SizedBox(
-                  width: 10,
-                  child: TextField(
-                    controller: _ime,
-                    focusNode: _imeFocus,
-                    keyboardType: TextInputType.visiblePassword,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    onChanged: _onImeChanged,
-                    onSubmitted: (_) => _link.key(Ks.enter),
-                    onEditingComplete: () {}, // keep the keyboard open after Enter
+                        ),
+                ),
+                Positioned(
+                  left: -1000,
+                  child: SizedBox(
+                    width: 10,
+                    child: TextField(
+                      controller: _ime,
+                      focusNode: _imeFocus,
+                      keyboardType: TextInputType.visiblePassword,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      onChanged: _onImeChanged,
+                      onSubmitted: (_) => _link.key(Ks.enter),
+                      onEditingComplete: () {}, // keep the keyboard open after Enter
+                    ),
                   ),
                 ),
-              ),
-              if (_keyboard)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: MediaQuery.of(context).size.height * 0.42,
-                  child: KeyboardOverlay(link: _link, onHide: () => setState(() => _keyboard = false)),
-                ),
-              Positioned(top: 8, left: 8, child: _toolbar()),
-            ]),
+                if (_keyboard)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: MediaQuery.of(context).size.height * 0.42,
+                    child: KeyboardOverlay(link: _link, onHide: () => setState(() => _keyboard = false)),
+                  ),
+                Positioned(top: 8, left: 8, child: _toolbar()),
+              ],
+            ),
     );
   }
 
@@ -155,41 +168,57 @@ class _RemotePageState extends State<RemotePage> {
       valueListenable: _link.features,
       builder: (context, f, _) => Container(
         decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(24)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          _btn(_toolbarOpen ? Icons.chevron_left : Icons.menu, 'Menu', false, () => setState(() => _toolbarOpen = !_toolbarOpen)),
-          if (_toolbarOpen) ...[
-            _btn(_mode == InputMode.touch ? Icons.touch_app : Icons.mouse,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _btn(_toolbarOpen ? Icons.chevron_left : Icons.menu, 'Menu', false, () => setState(() => _toolbarOpen = !_toolbarOpen)),
+            if (_toolbarOpen) ...[
+              _btn(
+                _mode == InputMode.touch ? Icons.touch_app : Icons.mouse,
                 _mode == InputMode.touch ? 'Mode sentuh (ketuk = klik di situ)' : 'Mode trackpad (geser = gerakkan kursor)',
                 _mode == InputMode.trackpad,
-                () => setState(() => _mode = _mode == InputMode.touch ? InputMode.trackpad : InputMode.touch)),
-            _btn(Icons.zoom_out_map, 'Pas layar (reset zoom)', false, () => _remoteKey.currentState?.resetZoom()),
-            _btn(Icons.keyboard, 'Keyboard transparan', _keyboard, () => setState(() => _keyboard = !_keyboard)),
-            _btn(Icons.text_fields, 'Keyboard sistem', false, () {
-              _imeFocus.requestFocus();
-              SystemChannels.textInput.invokeMethod('TextInput.show');
-            }),
-            _btn(Icons.keyboard_voice, 'Ketik dengan suara', false, _voice),
-            _btn(f['audio'] == true ? Icons.volume_up : Icons.volume_off, 'Suara Pi ke tablet', f['audio'] == true,
-                () => _link.setFeature('audio', f['audio'] != true)),
-            _btn(f['mic'] == true ? Icons.mic : Icons.mic_off, 'Mikrofon tablet ke Pi', f['mic'] == true,
-                () => _link.setFeature('mic', f['mic'] != true)),
-            _btn(Icons.sensors, 'Sensor tablet ke Pi', f['sensors'] == true,
-                () => _link.setFeature('sensors', f['sensors'] != true)),
-            _btn(f['camera'] == true ? Icons.videocam : Icons.videocam_off, 'Kamera tablet jadi webcam Pi', f['camera'] == true,
-                () => _link.setFeature('camera', f['camera'] != true)),
-            ValueListenableBuilder<bool>(
-              valueListenable: _link.cameraFront,
-              builder: (context, front, _) => _btn(Icons.cameraswitch, front ? 'Kamera depan' : 'Kamera belakang', front,
-                  () => _link.setCameraFront(!front)),
-            ),
-            ValueListenableBuilder<String?>(
-              valueListenable: _link.connection,
-              builder: (context, conn, _) => conn == 'net'
-                  ? _btn(Icons.link_off, 'Putuskan jaringan', false, _link.disconnect)
-                  : _btn(Icons.lan, 'Sambung lewat jaringan (Tailscale)', false, _netDialog),
-            ),
+                () => setState(() => _mode = _mode == InputMode.touch ? InputMode.trackpad : InputMode.touch),
+              ),
+              _btn(Icons.zoom_out_map, 'Pas layar (reset zoom)', false, () => _remoteKey.currentState?.resetZoom()),
+              _btn(Icons.keyboard, 'Keyboard transparan', _keyboard, () => setState(() => _keyboard = !_keyboard)),
+              _btn(Icons.text_fields, 'Keyboard sistem', false, () {
+                _imeFocus.requestFocus();
+                SystemChannels.textInput.invokeMethod('TextInput.show');
+              }),
+              _btn(Icons.keyboard_voice, 'Ketik dengan suara', false, _voice),
+              _btn(
+                f['audio'] == true ? Icons.volume_up : Icons.volume_off,
+                'Suara Pi ke tablet',
+                f['audio'] == true,
+                () => _link.setFeature('audio', f['audio'] != true),
+              ),
+              _btn(
+                f['mic'] == true ? Icons.mic : Icons.mic_off,
+                'Mikrofon tablet ke Pi',
+                f['mic'] == true,
+                () => _link.setFeature('mic', f['mic'] != true),
+              ),
+              _btn(Icons.sensors, 'Sensor tablet ke Pi', f['sensors'] == true, () => _link.setFeature('sensors', f['sensors'] != true)),
+              _btn(
+                f['camera'] == true ? Icons.videocam : Icons.videocam_off,
+                'Kamera tablet jadi webcam Pi',
+                f['camera'] == true,
+                () => _link.setFeature('camera', f['camera'] != true),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: _link.cameraFront,
+                builder: (context, front, _) =>
+                    _btn(Icons.cameraswitch, front ? 'Kamera depan' : 'Kamera belakang', front, () => _link.setCameraFront(!front)),
+              ),
+              ValueListenableBuilder<String?>(
+                valueListenable: _link.connection,
+                builder: (context, conn, _) => conn == 'net'
+                    ? _btn(Icons.link_off, 'Putuskan jaringan', false, _link.disconnect)
+                    : _btn(Icons.wifi_find, 'Cari Pi (Wi‑Fi / Tailscale)', false, _netDialog),
+              ),
+            ],
           ],
-        ]),
+        ),
       ),
     );
   }
@@ -198,25 +227,87 @@ class _RemotePageState extends State<RemotePage> {
     final host = TextEditingController(text: _link.host);
     final port = TextEditingController(text: '${_link.port}');
     final pin = TextEditingController(text: _link.pin);
+    var search = _link.scan();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sambung lewat jaringan'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Nyalakan Tailscale di tablet dan di Pi (akun yang sama).\n'
-                'Alamat dan PIN tampil di akhir instalasi PiLink di Pi.'),
-            TextField(controller: host, decoration: const InputDecoration(labelText: 'Alamat Pi (mis. 100.x.y.z atau nama Pi)'),
-                keyboardType: TextInputType.url, autocorrect: false),
-            TextField(controller: port, decoration: const InputDecoration(labelText: 'Port'), keyboardType: TextInputType.number),
-            TextField(controller: pin, decoration: const InputDecoration(labelText: 'PIN'), keyboardType: TextInputType.number,
-                obscureText: true),
-          ]),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+          title: const Text('Cari Pi'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FutureBuilder<List<FoundPi>>(
+                  future: search,
+                  builder: (context, snap) {
+                    final done = snap.connectionState == ConnectionState.done;
+                    final found = snap.data ?? const <FoundPi>[];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: Text(done ? 'Pi yang ditemukan: ${found.length}' : 'Mencari Pi di Wi‑Fi ini…')),
+                            if (done)
+                              IconButton(
+                                icon: const Icon(Icons.refresh),
+                                tooltip: 'Cari lagi',
+                                onPressed: () => setDialog(() => search = _link.scan()),
+                              )
+                            else
+                              const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                          ],
+                        ),
+                        if (done && found.isEmpty)
+                          const Text('Tidak ada. Pastikan tablet dan Pi di Wi‑Fi yang sama, atau isi alamat Tailscale Pi di bawah.'),
+                        for (final f in found)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.developer_board),
+                            title: Text(f.name),
+                            subtitle: Text('${f.host}:${f.port}'),
+                            selected: host.text == f.host && port.text == '${f.port}',
+                            onTap: () => setDialog(() {
+                              host.text = f.host;
+                              port.text = '${f.port}';
+                            }),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                const Divider(),
+                const Text(
+                  'Pilih Pi di atas, atau isi alamatnya (Tailscale: 100.x.y.z).\n'
+                  'PIN tampil di akhir instalasi PiLink di Pi.',
+                ),
+                TextField(
+                  controller: host,
+                  decoration: const InputDecoration(labelText: 'Alamat Pi (mis. 192.168.1.20 atau 100.x.y.z)'),
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                ),
+                TextField(
+                  controller: port,
+                  decoration: const InputDecoration(labelText: 'Port'),
+                  keyboardType: TextInputType.number,
+                ),
+                TextField(
+                  controller: pin,
+                  decoration: const InputDecoration(labelText: 'PIN'),
+                  keyboardType: TextInputType.number,
+                  obscureText: true,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sambung')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sambung')),
-        ],
       ),
     );
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);

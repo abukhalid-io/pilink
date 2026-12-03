@@ -11,7 +11,7 @@ Tablet (USB-C) ── kabel ── Raspberry Pi (port USB-A)
    sensor tablet         ⇒    /run/pilink/sensors.json + sensors.sock
    kamera tablet         ⇒    webcam /dev/video42 "Tablet Camera (PiLink)"
         semua lewat satu koneksi Android Open Accessory (USB bulk),
-        atau lewat jaringan (Tailscale) dengan PIN
+        atau lewat jaringan (Wi‑Fi yang sama / Tailscale) dengan PIN
 ```
 
 Pi memakai adaptornya sendiri (5V 5A). Tablet tidak bisa memberi daya ke Pi 5.
@@ -114,20 +114,28 @@ Membuat paket saja: `sh pi/build-deb.sh` (hasilnya di `pi/build/`).
 
 Butuh Android 7.0 ke atas.
 
-Toolbar (kiri atas, bisa dilipat): mode sentuh/trackpad · pas layar · keyboard transparan · keyboard sistem · ketik dengan suara · suara Pi · mikrofon ke Pi · sensor ke Pi · kamera ke Pi · ganti kamera depan/belakang · sambung/putus jaringan. Pilihan fitur diingat untuk sambungan berikutnya.
+Toolbar (kiri atas, bisa dilipat): mode sentuh/trackpad · pas layar · keyboard transparan · keyboard sistem · ketik dengan suara · suara Pi · mikrofon ke Pi · sensor ke Pi · kamera ke Pi · ganti kamera depan/belakang · cari Pi / putus jaringan. Pilihan fitur diingat untuk sambungan berikutnya.
 
 ### Kamera tablet sebagai webcam Pi
 
 Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camera (PiLink)", bisa dipakai di browser, OBS, `ffplay /dev/video42`, dll. Video H.264 1280×720 30 fps (encoder hardware tablet), di Pi di-decode `ffmpeg` ke `v4l2loopback`. Paket memasang `v4l2loopback-dkms` + header kernel; kalau kamera menolak dengan "No virtual webcam", reboot sekali. Masih gagal: `sudo apt install linux-headers-$(uname -r) v4l2loopback-dkms` lalu reboot.
 
-### Lewat Tailscale (tanpa kabel)
+### Lewat Wi‑Fi yang sama (tanpa kabel)
+
+1. Tablet dan Pi tersambung ke Wi‑Fi yang sama.
+2. Di app ketuk **Cari Pi**. App mencari sendiri dan menampilkan Pi yang ditemukan (nama + alamat), sekitar 1–2 detik.
+3. Ketuk Pi-nya, isi PIN (tampil di akhir instalasi, atau `sudo grep PIN /etc/pilink/pilink.conf`), lalu **Sambung**.
+
+Kalau Pi tidak muncul: beberapa router (Wi‑Fi tamu / "AP isolation") memblokir pencarian. Isi alamat IP Pi secara manual (`hostname -I` di Pi). Lalu lintas di Wi‑Fi **tidak dienkripsi** (gambar layar dan ketikan bisa disadap orang lain di Wi‑Fi yang sama); untuk Wi‑Fi umum pakai Tailscale.
+
+### Lewat Tailscale (tanpa kabel, dari mana saja)
 
 1. Di Pi, Tailscale sudah ikut terpasang bersama `pilink.deb`. Login sekali saja: `sudo tailscale up`, lalu buka link yang muncul dan masuk ke akun Tailscale Anda.
 2. Di tablet: pasang Tailscale dari Play Store, login dengan akun yang sama.
 3. Lihat alamat Pi: `tailscale ip -4` (contoh `100.x.y.z`). PIN 6 angka: `sudo grep PIN /etc/pilink/pilink.conf`. Port: 7777.
-4. Di app: **Sambung lewat jaringan** → isi alamat, port, PIN.
+4. Di app: **Cari Pi** → isi alamat, port, PIN. Setelah sekali tersambung, alamat itu diingat dan ikut dicek setiap kali mencari.
 
-`pilinkd` hanya mendengarkan di alamat Tailscale Pi (bukan Wi‑Fi/LAN). Ubah di `/etc/pilink/pilink.conf`: `NET_LISTEN=off` mematikannya, atau isi IP tertentu. PIN salah ditolak dengan jeda 2 detik. Lalu lintas sudah terenkripsi oleh Tailscale. Kalau `NET_LISTEN=off`, pemasangan ulang paket tidak memasang Tailscale. `apt purge pilink` tidak menghapus Tailscale (hapus sendiri: `sudo apt purge tailscale`).
+Pengaturan di `/etc/pilink/pilink.conf` (lalu `sudo systemctl restart pilink`): `NET_LISTEN=all` (bawaan: Wi‑Fi + Tailscale), `NET_LISTEN=tailscale` (hanya Tailscale, terenkripsi), `NET_LISTEN=off` (mati), atau isi IP tertentu. Tebakan PIN salah dibatasi satu per 2 detik untuk seluruh Pi. Lalu lintas lewat Tailscale terenkripsi. Kalau `NET_LISTEN=off`, pemasangan ulang paket tidak memasang Tailscale. `apt purge pilink` tidak menghapus Tailscale (hapus sendiri: `sudo apt purge tailscale`).
 
 | Gerakan | Mode sentuh | Mode trackpad |
 |---|---|---|
@@ -162,13 +170,12 @@ Contoh baris sensor: `{"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "ac
 - `tests/fake_pi.py`: Pi simulasi (PIN 123456) untuk menguji APK di emulator; kamera di-decode ke `tests/build/camera.png`:
   ```
   python tests/fake_pi.py
-  adb reverse tcp:7777 tcp:7777
   ```
-  lalu di app: Sambung lewat jaringan → `127.0.0.1`, `7777`, `123456`.
+  lalu di app: Cari Pi → pilih Pi yang muncul (di emulator `10.0.2.2`), PIN `123456`.
 
 Build: `cd app && flutter build apk --release`. Butuh Flutter 3.47+ (pakai `SurfaceProducer`).
 
-Gambar desktop memakai ZRLE (terkompresi zlib), jadi cukup ringan untuk Tailscale. Batasan: belum ada clipboard atau keyboard Bluetooth; rotasi kamera dihitung saat kamera dinyalakan.
+Gambar desktop memakai ZRLE (terkompresi zlib), jadi cukup ringan untuk Wi‑Fi dan Tailscale. Batasan: belum ada clipboard atau keyboard Bluetooth; rotasi kamera dihitung saat kamera dinyalakan.
 
 ## Lisensi
 

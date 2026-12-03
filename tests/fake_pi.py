@@ -8,9 +8,8 @@ Runs the real pilinkd.Session over TCP with stand-in services:
   camera   decoded with ffmpeg into tests/build/camera.png
 
   python tests/fake_pi.py
-  adb reverse tcp:7777 tcp:7777
-  then in the app: "Sambung lewat jaringan", address 127.0.0.1, port 7777, PIN 123456
-  (or, debug APK: adb shell am start -n com.pilink.pilink/.MainActivity --ei pilink_tcp 7777 --es pilink_pin 123456)
+  then in the app: "Cari Pi", pick the Pi it finds (10.0.2.2 on the emulator), PIN 123456
+  (or, debug APK, after adb reverse tcp:7777 tcp:7777: adb shell am start -n com.pilink.pilink/.MainActivity --ei pilink_tcp 7777 --es pilink_pin 123456)
 """
 import math
 import os
@@ -222,6 +221,9 @@ def main(port=7777, pin="123456"):
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port))
     srv.listen(1)
+    # answers the app's "Cari Pi" search; on the emulator, UDP to 10.0.2.2 arrives here
+    threading.Thread(target=pilinkd.discovery_responder, args=(pilinkd.discovery_socket("127.0.0.1", port), port),
+                     daemon=True).start()
     log("fake Pi listening on", port, "PIN", pin)
     while True:
         conn, peer = srv.accept()

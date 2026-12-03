@@ -6,6 +6,13 @@ class Mods {
   static const shift = 1, ctrl = 2, alt = 4, superKey = 8;
 }
 
+/// A Pi that answered the search.
+class FoundPi {
+  final String name, host;
+  final int port;
+  const FoundPi(this.name, this.host, this.port);
+}
+
 /// Bridge to the native side (USB link, VNC client, audio, mic, sensors).
 class PiLink {
   static const _ch = MethodChannel('pilink');
@@ -64,6 +71,12 @@ class PiLink {
   }
 
   void disconnect() => _ch.invokeMethod('disconnect');
+
+  /// Looks for Pis on the same Wi-Fi, plus the last address used (takes about 1.5 s).
+  Future<List<FoundPi>> scan() async {
+    final list = await _ch.invokeListMethod<Map>('scan') ?? const [];
+    return [for (final m in list) FoundPi(m['name'] as String, m['host'] as String, m['port'] as int)];
+  }
 
   void setCameraFront(bool front) {
     cameraFront.value = front;

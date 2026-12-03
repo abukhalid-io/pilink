@@ -387,7 +387,7 @@ class SensorService:
 # ------------------------------------------------------------ desktop / VNC ---
 
 def read_conf():
-    conf = {"USER": "", "VNC_PORT": "5901", "NET_LISTEN": "tailscale", "NET_PORT": "7777", "PIN": ""}
+    conf = {"USER": "", "VNC_PORT": "5901", "NET_LISTEN": "all", "NET_PORT": "7777", "PIN": ""}
     try:
         with open(CONF_PATH) as f:
             for line in f:
@@ -539,7 +539,8 @@ def serve_network(conn, peer, services, pin):
         ftype, _, payload = frames[0]
         if ftype != HELLO or not pin or not hmac.compare_digest(payload, pin.encode()):
             log.warning("wrong PIN from %s", peer[0])
-            time.sleep(2)  # slows down guessing
+            with WRONG_PIN_LOCK:  # one wrong guess per 2 s in total, even over many connections
+                time.sleep(2)
             conn.sendall(frame(ERROR, 0, b"Wrong PIN"))
             # Close gently: closing with unread input sends a TCP reset, which can make the app
             # lose the message above.
@@ -574,6 +575,30 @@ def tailscale_ip():
         return None
 
 
+WRONG_PIN_LOCK = threading.Lock()
+DISCOVER_REQUEST = b"PILINK?"
+
+
+def discovery_reply(port):
+    return ("PILINK 1 %d %s" % (port, socket.gethostname())).encode()
+
+
+def discovery_socket(addr, port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((addr, port))
+    return s
+
+
+def discovery_responder(s, port):
+    """Answers the app's search: a UDP "PILINK?" sent to the broadcast address (Wi-Fi) or straight
+    to this Pi (a remembered address). The reply carries the TCP port and this Pi's name."""
+    while True:
+        data, peer = s.recvfrom(64)
+        if data.strip() == DISCOVER_REQUEST:
+            s.sendto(discovery_reply(port), peer)
+
+
 def network_listener(services):
     conf = read_conf()
     mode, port, pin = conf["NET_LISTEN"], int(conf["NET_PORT"]), conf["PIN"]
@@ -583,7 +608,7 @@ def network_listener(services):
         log.warning("network access is off: set a PIN of at least 6 characters in %s", CONF_PATH)
         return
     while True:
-        addr = tailscale_ip() if mode == "tailscale" else mode
+        addr = "0.0.0.0" if mode == "all" else tailscale_ip() if mode == "tailscale" else mode
         if addr:
             try:
                 srv = socket.create_server((addr, port))
@@ -592,6 +617,11 @@ def network_listener(services):
                 log.warning("cannot listen on %s:%d: %s", addr, port, e)
         time.sleep(15)  # Tailscale not up yet
     log.info("listening for the app on %s:%d", addr, port)
+    try:
+        ds = discovery_socket(addr, port)
+        threading.Thread(target=discovery_responder, args=(ds, port), daemon=True).start()
+    except OSError as e:
+        log.warning("app search will not find this Pi: %s", e)
     while True:
         conn, peer = srv.accept()
         threading.Thread(target=serve_network, args=(conn, peer, services, pin), daemon=True).start()
