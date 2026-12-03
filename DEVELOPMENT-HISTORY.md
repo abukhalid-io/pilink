@@ -21,3 +21,8 @@
 - Jaringan: pilinkd mendengarkan di IP Tailscale port 7777; frame pertama HELLO berisi PIN (6 angka dibuat install.sh); PIN salah → ERROR saluran 0, jeda 2 s, tutup rapi (shutdown + drain, supaya tidak RST yang membuang pesan). VncServer dihitung-referensi untuk sesi USB + jaringan. App: dialog Sambung lewat jaringan, tombol putus.
 - RfbClient: ZRLE (semua sub-encoding) diuji di run_e2e.py dengan encoder Python, framebuffer dibandingkan per piksel.
 - Diverifikasi di emulator (fake_pi): PIN benar/salah lewat dialog, kamera emulator ter-decode ke PNG 1280×720, putus jaringan. Belum diuji: Pi 5 asli (v4l2loopback, ffmpeg ke v4l2, Tailscale), kamera depan (emulator hanya punya kamera belakang).
+
+## v0.4.0 (2026-12-03): "Cari Pi" search
+- Pi: UDP responder ("PILINK?" → "PILINK 1 <port> <name>"), NET_LISTEN=all default, global wrong-PIN throttle, postinst migrates 0.3.x default.
+- App: core/Discovery.java (broadcast + remembered address), "Cari Pi" dialog lists found Pis.
+- Verified: e2e (Java search ↔ pilinkd responder), broadcast answered on Linux (WSL), emulator found the fake Pi by broadcast and connected, deb fresh/upgrade/reinstall in WSL. Not tested on a real Pi or real Wi‑Fi router.
