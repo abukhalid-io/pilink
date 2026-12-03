@@ -205,7 +205,7 @@ class _RemotePageState extends State<RemotePage> {
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Nyalakan Tailscale di tablet dan di Pi (akun yang sama).\n'
-                'Alamat dan PIN tampil di akhir install.sh di Pi.'),
+                'Alamat dan PIN tampil di akhir instalasi PiLink di Pi.'),
             TextField(controller: host, decoration: const InputDecoration(labelText: 'Alamat Pi (mis. 100.x.y.z atau nama Pi)'),
                 keyboardType: TextInputType.url, autocorrect: false),
             TextField(controller: port, decoration: const InputDecoration(labelText: 'Port'), keyboardType: TextInputType.number),

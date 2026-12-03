@@ -270,7 +270,7 @@ def camera_command(rotation, device=CAMERA_DEV):
 def camera_service(send, closed, arg):
     rotation = int(arg or 0) % 360
     if not os.path.exists(CAMERA_DEV):
-        raise RuntimeError("No virtual webcam on the Pi (%s). Run the PiLink install.sh again." % CAMERA_DEV)
+        raise RuntimeError("No virtual webcam on the Pi (%s). Reboot the Pi once; if it persists: sudo apt install linux-headers-$(uname -r) v4l2loopback-dkms" % CAMERA_DEV)
     return ProcessInService(camera_command(rotation), closed)
 
 

@@ -1,0 +1,49 @@
+#!/bin/sh
+set -e
+CONF=/etc/pilink/pilink.conf
+
+if [ "$1" = configure ]; then
+    # Files from the old copy-based install.sh, which this package replaces.
+    rm -rf /opt/pilink
+    rm -f /usr/local/bin/pilink-sensors
+    if grep -qs /opt/pilink /etc/systemd/system/pilink.service; then
+        rm -f /etc/systemd/system/pilink.service
+    fi
+
+    # pilink.conf is not a conffile because the PIN is generated here per Pi.
+    [ -f "$CONF" ] || install -m 600 /usr/share/pilink/pilink.conf "$CONF"
+    chmod 600 "$CONF"
+    for key in NET_LISTEN=tailscale NET_PORT=7777 PIN=; do
+        grep -q "^${key%%=*}=" "$CONF" || echo "$key" >> "$CONF"
+    done
+    if grep -q '^PIN=$' "$CONF"; then
+        pin=$(python3 -c 'import secrets; print("%06d" % secrets.randbelow(10**6))')
+        sed -i "s/^PIN=$/PIN=$pin/" "$CONF"
+    fi
+
+    if [ ! -e /dev/video42 ]; then
+        modprobe -r v4l2loopback 2>/dev/null || true
+        modprobe v4l2loopback 2>/dev/null \
+            || echo "PiLink: virtual webcam not loaded yet. Reboot once to use the tablet camera."
+    fi
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl enable pilink.service >/dev/null 2>&1
+        systemctl restart pilink.service
+    fi
+
+    port=$(grep '^NET_PORT=' "$CONF" | cut -d= -f2)
+    pin=$(grep '^PIN=' "$CONF" | cut -d= -f2)
+    echo
+    echo "PiLink is installed and running."
+    echo "  USB:        plug the phone/tablet into a USB-A port of the Pi and open the PiLink app."
+    if command -v tailscale >/dev/null 2>&1 && ip=$(tailscale ip -4 2>/dev/null | head -1) && [ -n "$ip" ]; then
+        echo "  Tailscale:  address $ip, port $port, PIN $pin"
+    else
+        echo "  Tailscale:  not connected. Install it (curl -fsSL https://tailscale.com/install.sh | sh"
+        echo "              && sudo tailscale up), then use this Pi's Tailscale IP, port $port, PIN $pin"
+    fi
+    echo "  Logs:       journalctl -u pilink -f"
+fi
+exit 0

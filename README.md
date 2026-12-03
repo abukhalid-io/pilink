@@ -25,27 +25,20 @@ Pi memakai adaptornya sendiri (5V 5A). Tablet tidak bisa memberi daya ke Pi 5.
 - Sudah login ke desktop (layar yang diremote adalah sesi desktop itu).
 - Internet saat instalasi (untuk `apt`).
 
-**1. Ambil kode.** Buka Terminal di Pi:
+**1. Unduh dan pasang paket.** Buka Terminal di Pi:
 
 ```bash
-sudo apt update && sudo apt install -y git
-git clone https://github.com/abukhalid-io/pilink.git
-cd pilink/pi
+cd ~ && wget https://github.com/abukhalid-io/pilink/releases/latest/download/pilink.deb
+sudo apt install ./pilink.deb
 ```
 
-Tanpa git: unduh ZIP dari halaman GitHub (**Code → Download ZIP**), ekstrak, lalu `cd pilink-main/pi`.
+Tanda `./` wajib, supaya `apt` memasang file itu (bukan mencari di internet). `apt` otomatis ikut memasang yang dibutuhkan (`python3-usb`, `wayvnc`, `x11vnc`, `pulseaudio-utils`, `ffmpeg`, `v4l2loopback-dkms` + header kernel), lalu menyalakan layanan systemd `pilink` (otomatis jalan setiap boot). Di akhir ditampilkan alamat Tailscale, port, dan PIN.
 
-**2. Pasang:**
+Isi paket: daemon di `/usr/lib/pilink`, perintah `pilink-sensors`, pengaturan di `/etc/pilink/pilink.conf`.
 
-```bash
-sudo ./install.sh
-```
+**2. Reboot sekali** (`sudo reboot`) supaya modul webcam virtual termuat. Tanpa reboot fitur lain tetap jalan.
 
-Skrip ini memasang paket yang dibutuhkan (`python3-usb`, `wayvnc`, `x11vnc`, `pulseaudio-utils`, `ffmpeg`, `v4l2loopback-dkms`), menyalin daemon ke `/opt/pilink`, konfigurasi ke `/etc/pilink/pilink.conf`, lalu menyalakan layanan systemd `pilink` (otomatis jalan setiap boot). Di akhir ditampilkan alamat Tailscale, port, dan PIN.
-
-**3. Reboot sekali** (`sudo reboot`) supaya modul webcam virtual termuat. Tanpa reboot fitur lain tetap jalan.
-
-**4. Cek layanan:**
+**3. Cek layanan:**
 
 ```bash
 systemctl status pilink        # harus "active (running)"
@@ -61,19 +54,23 @@ sudo grep PIN /etc/pilink/pilink.conf   # lihat PIN jaringan
 ffplay /dev/video42            # lihat kamera tablet (saat kamera dinyalakan di app)
 ```
 
-**Perbarui ke versi terbaru:**
-
-```bash
-cd ~/pilink && git pull && cd pi && sudo ./install.sh
-```
-
-Konfigurasi dan PIN yang sudah ada tidak ditimpa.
+**Perbarui ke versi terbaru:** unduh lagi `pilink.deb` (langkah 1) lalu `sudo apt install ./pilink.deb`. Pengaturan dan PIN yang sudah ada tidak ditimpa.
 
 **Hapus:**
 
 ```bash
-cd ~/pilink/pi && sudo ./uninstall.sh
+sudo apt remove pilink         # hapus program, pengaturan + PIN disimpan
+sudo apt purge pilink          # hapus semuanya
 ```
+
+**Pasang dari kode sumber** (untuk developer, atau tanpa halaman Releases):
+
+```bash
+git clone https://github.com/abukhalid-io/pilink.git
+cd pilink/pi && sudo ./install.sh     # membuat pilink.deb dari kode ini lalu memasangnya dengan apt
+```
+
+Membuat paket saja: `sh pi/build-deb.sh` (hasilnya di `pi/build/`).
 
 ## Pasang di Android
 
@@ -87,12 +84,12 @@ Toolbar (kiri atas, bisa dilipat): mode sentuh/trackpad · pas layar · keyboard
 
 ### Kamera tablet sebagai webcam Pi
 
-Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camera (PiLink)", bisa dipakai di browser, OBS, `ffplay /dev/video42`, dll. Video H.264 1280×720 30 fps (encoder hardware tablet), di Pi di-decode `ffmpeg` ke `v4l2loopback`. `install.sh` memasang `v4l2loopback-dkms` + header kernel; kalau kamera menolak dengan "No virtual webcam", jalankan `install.sh` lagi lalu reboot.
+Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camera (PiLink)", bisa dipakai di browser, OBS, `ffplay /dev/video42`, dll. Video H.264 1280×720 30 fps (encoder hardware tablet), di Pi di-decode `ffmpeg` ke `v4l2loopback`. Paket memasang `v4l2loopback-dkms` + header kernel; kalau kamera menolak dengan "No virtual webcam", reboot sekali. Masih gagal: `sudo apt install linux-headers-$(uname -r) v4l2loopback-dkms` lalu reboot.
 
 ### Lewat Tailscale (tanpa kabel)
 
 1. Pasang Tailscale di Pi (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`) dan di tablet (Play Store), akun yang sama.
-2. Jalankan `sudo ./install.sh` (lagi). Di akhir tampil alamat Tailscale Pi, port (7777), dan PIN 6 angka. Lihat lagi kapan saja: `sudo grep PIN /etc/pilink/pilink.conf`.
+2. Pasang (atau pasang ulang) `pilink.deb`. Di akhir tampil alamat Tailscale Pi, port (7777), dan PIN 6 angka. Lihat lagi kapan saja: `sudo grep PIN /etc/pilink/pilink.conf`.
 3. Di app: **Sambung lewat jaringan** → isi alamat, port, PIN.
 
 `pilinkd` hanya mendengarkan di alamat Tailscale Pi (bukan Wi‑Fi/LAN). Ubah di `/etc/pilink/pilink.conf`: `NET_LISTEN=off` mematikannya, atau isi IP tertentu. PIN salah ditolak dengan jeda 2 detik. Lalu lintas sudah terenkripsi oleh Tailscale.
@@ -124,7 +121,7 @@ Contoh baris sensor: `{"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "ac
 
 ## Struktur
 
-- `pi/`: daemon Python, `install.sh`, unit systemd, `pilink-sensors`.
+- `pi/`: daemon Python, paket `.deb` (`build-deb.sh`, `debian/`), `install.sh`, unit systemd, `pilink-sensors`.
 - `app/`: aplikasi Flutter. UI, gestur, zoom, dan keyboard ada di `lib/`. USB accessory, klien VNC, render ke Texture, audio, mic, sensor, dan input suara ada di `android/app/src/main/java/` (`com.pilink.remote.core` = protokol + VNC).
 - `tests/run_e2e.py`: uji tanpa hardware. Klien Java ⇄ `pilinkd.Session` ⇄ server VNC palsu (Raw, semua sub-encoding ZRLE, CopyRect), audio palsu, sensor hub, cek PIN jaringan.
 - `tests/fake_pi.py`: Pi simulasi (PIN 123456) untuk menguji APK di emulator; kamera di-decode ke `tests/build/camera.png`:

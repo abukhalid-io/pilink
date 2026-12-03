@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+case "$1" in
+    remove)
+        modprobe -r v4l2loopback 2>/dev/null || true
+        if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+        ;;
+    purge)
+        rm -rf /etc/pilink /run/pilink
+        ;;
+esac
+exit 0
