@@ -852,6 +852,51 @@ def archive_list():
     return sorted(rows, key=lambda r: r["path"])
 
 
+class SysStats:
+    """CPU temperature, CPU usage % and RAM usage from /proc and /sys - no extra dependency
+    like psutil. CPU% needs two samples, so the first read() after startup returns None for it
+    until the next poll."""
+
+    def __init__(self):
+        self._prev = None  # (total, idle) jiffies from the previous read
+
+    def _cpu_percent(self):
+        with open("/proc/stat", encoding="utf-8") as f:
+            fields = [int(x) for x in f.readline().split()[1:]]
+        idle = fields[3] + fields[4]  # idle + iowait
+        total = sum(fields)
+        prev, self._prev = self._prev, (total, idle)
+        if not prev:
+            return None
+        d_total, d_idle = total - prev[0], idle - prev[1]
+        return round(100 * (d_total - d_idle) / d_total, 1) if d_total > 0 else None
+
+    def _temp_c(self):
+        try:
+            with open("/sys/class/thermal/thermal_zone0/temp", encoding="utf-8") as f:
+                return round(int(f.read().strip()) / 1000, 1)
+        except (OSError, ValueError):
+            return None
+
+    def _mem(self):
+        info = {}
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.partition(":")
+                if k in ("MemTotal", "MemAvailable"):
+                    info[k] = int(v.strip().split()[0])  # kB
+        total = info.get("MemTotal")
+        if not total:
+            return None, None, None
+        used = total - info.get("MemAvailable", 0)
+        return round(used / 1024), round(total / 1024), round(100 * used / total, 1)
+
+    def read(self):
+        used_mb, total_mb, mem_percent = self._mem()
+        return {"ok": True, "temp_c": self._temp_c(), "cpu_percent": self._cpu_percent(),
+                "mem_used_mb": used_mb, "mem_total_mb": total_mb, "mem_percent": mem_percent}
+
+
 # ------------------------------------------------------------------ server ---
 
 class Hub:
@@ -865,6 +910,7 @@ class Hub:
         self.gpio = Gpio()
         self.ai = Ai()
         self.piapi = PiApi(self)
+        self.sysstats = SysStats()
 
     def ir_files(self):
         os.makedirs(IR_DIR, exist_ok=True)
@@ -885,6 +931,8 @@ class Hub:
                     "sound": not os.path.exists(NO_SOUND), "time": time.strftime("%H:%M")}
         if path == "/api/cmd":
             return self.dev.request(body)
+        if path == "/api/sysstats":
+            return self.sysstats.read()
         if path == "/api/preview":
             if body.get("camera"):
                 self.camera.want()

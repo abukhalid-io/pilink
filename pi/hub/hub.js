@@ -138,6 +138,7 @@ const ICONS = {
   uart: ['..........', '..#.......', '...#......', '....#.....', '...#......', '..#.......', '..........', '....###...', '..........', '..........'],
   ai: ['..........', '.##....##.', '.#.######.', '#..######.', '#..#.##.#.', '#..#.##.#.', '#..######.', '.#.######.', '.##....##.', '..........'],
   chat: ['..........', '.######...', '#......#..', '#.#.#..#..', '#......#..', '.######...', '...##.....', '..#.......', '..........', '..........'],
+  sys: ['....##....', '....##....', '....##....', '....##....', '....##....', '...####...', '..######..', '..######..', '..######..', '...####...'],
 };
 
 function icon(name, x, y) {
@@ -1120,6 +1121,27 @@ const AiMenu = List('AI', () => [
   { label: 'Pengaturan AI', act: () => open(AiSettings) },
 ]);
 
+let sysStatsTimer = null;
+
+async function loadSysStats() {
+  try { S.sysStats = await api('/api/sysstats'); } catch (e) { /* keep showing the last reading */ }
+  dirty = true;
+}
+
+const SysStatsScreen = List('Status Pi', () => {
+  const s = S.sysStats || {};
+  return [
+    { label: 'Suhu CPU', value: s.temp_c == null ? '-' : s.temp_c + ' C' },
+    { label: 'Pemakaian CPU', value: s.cpu_percent == null ? 'Mengukur...' : s.cpu_percent + ' %' },
+    { label: 'RAM dipakai', value: s.mem_used_mb == null ? '-' : s.mem_used_mb + ' / ' + s.mem_total_mb + ' MB' },
+    { label: 'RAM (%)', value: s.mem_percent == null ? '-' : s.mem_percent + ' %' },
+  ];
+}, {
+  enter() { loadSysStats(); sysStatsTimer = setInterval(loadSysStats, 2000); },
+  leave() { clearInterval(sysStatsTimer); sysStatsTimer = null; },
+  soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadSysStats }],
+});
+
 const APPS = [
   ['camera', 'Kamera', Camera, () => onoff('camera')],
   ['mic', 'Mikrofon', Mic, () => onoff('mic')],
@@ -1140,6 +1162,7 @@ const APPS = [
   ['clock', 'Jam', Clock, () => '', true],
   ['snake', 'Snake', Snake, () => '', true],
   ['ai', 'AI', AiMenu, () => '', true],
+  ['sys', 'Status Pi', SysStatsScreen, () => '', true],
   ['gear', 'Pengaturan', Settings, () => '', true],
   ['info', 'Info', Info, () => '', true],
 ];
