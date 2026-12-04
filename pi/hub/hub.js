@@ -90,26 +90,18 @@ function boxOutline(x, y, w, h) {
   g.fillRect(x, y, 1, h); g.fillRect(x + w - 1, y, 1, h);
 }
 
-// A comic-style speech bubble: white interior, thin black border, a tail off the bubble's
-// left edge (base points (ax,ay)-(bx,by), both at x == the bubble's own x) to the tip
-// (tx,ty) (e.g. the dolphin's mouth). For the chat text, not the dolphin's own frame.
+// A comic-style speech bubble: white interior, thin black border. The tail is just two
+// lines off the bubble's left edge, from (ax,ay) and (bx,by) (both at x == the bubble's
+// own x) converging on the tip (tx,ty) (e.g. the dolphin's mouth) - a plain chevron
+// pointer, not a filled wedge, so there's no separate shape to seam against the border.
 function speechBubble(x, y, w, h, ax, ay, bx, by, tx, ty) {
   g.fillStyle = INK;
-  g.beginPath();
-  g.roundRect(x, y, w, h, 10);
-  g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(tx, ty); g.closePath();
-  g.fill();
-  // Inner (white) layer: the tail's base stays flush with the bubble's own inner edge (x + 2)
-  // so the two white interiors merge with no ink seam between them; only the tip is pulled
-  // back a couple px, so just the tail's two side edges get a visible outline.
-  const cx = (ax + bx + tx) / 3, cy = (ay + by + ty) / 3;
-  const d = Math.hypot(cx - tx, cy - ty) || 1;
-  const itx = tx + (cx - tx) * 2 / d, ity = ty + (cy - ty) * 2 / d;
+  g.beginPath(); g.roundRect(x, y, w, h, 10); g.fill();
   g.fillStyle = PAPER;
-  g.beginPath();
-  g.roundRect(x + 2, y + 2, w - 4, h - 4, 8);
-  g.moveTo(ax + 2, ay); g.lineTo(bx + 2, by); g.lineTo(itx, ity); g.closePath();
-  g.fill();
+  g.beginPath(); g.roundRect(x + 2, y + 2, w - 4, h - 4, 8); g.fill();
+  g.strokeStyle = INK;
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(ax, ay); g.lineTo(tx, ty); g.lineTo(bx, by); g.stroke();
   g.fillStyle = INK;
 }
 
