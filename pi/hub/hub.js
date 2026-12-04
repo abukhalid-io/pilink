@@ -991,18 +991,37 @@ async function loadAiChat() {
 async function sendAiChat(msg) {
   if (!msg || !msg.trim()) return;
   S.aiChat = (S.aiChat || []).concat([{ role: 'user', content: msg }]);
+  S.aiSkill = null;
   busy = 'Menunggu AI...'; dirty = true;
   let r;
   try { r = await api('/api/ai_chat', { message: msg }); } catch (e) { r = { ok: false, error: 'Hub: ' + e.message }; }
   busy = null;
-  if (r.ok) { S.aiChat = r.history || S.aiChat; beep('success'); } else { say(r.error || 'Gagal'); beep('error'); }
+  if (r.ok) { S.aiChat = r.history || S.aiChat; S.aiSkill = r.skill || null; beep('success'); } else { say(r.error || 'Gagal'); beep('error'); }
   dirty = true;
 }
 
 async function clearAiChat() {
   try { await api('/api/ai_chat', { clear: true }); } catch (e) { /* cleared locally anyway */ }
   S.aiChat = [];
+  S.aiSkill = null;
   dirty = true;
+}
+
+async function runPendingSkill() {
+  if (!S.aiSkill) return;
+  busy = 'Menjalankan skrip...'; dirty = true;
+  let r;
+  try { r = await api('/api/skill_run', { code: S.aiSkill.code }); } catch (e) { r = { ok: false, error: 'Hub: ' + e.message }; }
+  busy = null; dirty = true;
+  if (r.ok) { say((r.output || '').trim() || 'Selesai, tanpa keluaran'); beep('success'); }
+  else { say(r.error || 'Gagal'); beep('error'); }
+}
+
+async function savePendingSkill() {
+  if (!S.aiSkill) return;
+  let r;
+  try { r = await api('/api/skill_save', { name: S.aiSkill.name, code: S.aiSkill.code }); } catch (e) { r = { ok: false, error: 'Hub: ' + e.message }; }
+  if (r.ok) { say('Skill disimpan: ' + S.aiSkill.name); beep('success'); } else { say(r.error || 'Gagal'); beep('error'); }
 }
 
 const AiChat = List('Chat AI', () => [], {
@@ -1025,7 +1044,8 @@ const AiChat = List('Chat AI', () => [], {
     const bx = fx + fw + 6, by = fy, bw = W - 4 - bx, bh = fh;
     speechBubble(bx, by, bw, bh, bx, by + bh * 0.4, bx, by + bh * 0.4 + 16, mouthX, mouthY);
     const last = (S.aiChat || [])[(S.aiChat || []).length - 1];
-    const msg = last ? (last.role === 'user' ? 'Anda: ' : '') + last.content : 'Tekan KIRIM untuk mulai ngobrol';
+    const msg = S.aiSkill ? ('Skill: ' + S.aiSkill.name + '\n' + S.aiSkill.code)
+      : last ? (last.role === 'user' ? 'Anda: ' : '') + last.content : 'Tekan KIRIM untuk mulai ngobrol';
     const maxLines = Math.floor((bh - 16) / 16);
     let y = by + 16;
     wrap(msg, bw - 20).slice(0, maxLines).forEach(l => { text(l, bx + 10, y); y += 16; });
@@ -1035,11 +1055,51 @@ const AiChat = List('Chat AI', () => [], {
     g.fillStyle = INK; text('Ketik pesan...', ix + 10, iy + 14);
   },
   enter: loadAiChat,
-  soft: () => [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'BERSIHKAN', fn: clearAiChat }],
+  soft: () => S.aiSkill
+    ? [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) },
+       { label: 'JALANKAN', fn: runPendingSkill }, { label: 'SIMPAN', fn: savePendingSkill },
+       { label: 'BERSIHKAN', fn: clearAiChat }]
+    : [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'BERSIHKAN', fn: clearAiChat }],
 });
+
+async function loadSkills() {
+  try { const r = await api('/api/skills'); S.skills = r.skills || []; } catch (e) { S.skills = []; }
+  dirty = true;
+}
+
+async function runSavedSkill(skill) {
+  busy = 'Menjalankan skrip...'; dirty = true;
+  let r;
+  try { r = await api('/api/skill_run', { code: skill.code }); } catch (e) { r = { ok: false, error: 'Hub: ' + e.message }; }
+  busy = null; dirty = true;
+  if (r.ok) { say((r.output || '').trim() || 'Selesai, tanpa keluaran'); beep('success'); }
+  else { say(r.error || 'Gagal'); beep('error'); }
+}
+
+async function deleteSavedSkill(skill) {
+  try { await api('/api/skill_delete', { name: skill.name }); } catch (e) { /* refresh below anyway */ }
+  pop();
+  loadSkills();
+}
+
+function SkillDetail(skill) {
+  const rows = () => skill.code.split('\n').map(l => ({ label: l }));
+  return List(skill.name, rows, {
+    soft: () => [BACK,
+      { label: 'JALANKAN', fn: () => runSavedSkill(skill) },
+      { label: 'HAPUS', fn: () => deleteSavedSkill(skill) }],
+  });
+}
+
+const Skills = List('Skill Saya', () => {
+  if (!S.skills) return [{ label: 'Membaca...' }];
+  if (!S.skills.length) return [{ label: 'Belum ada skill tersimpan' }];
+  return S.skills.map(s => ({ label: s.name, act: () => open(SkillDetail(s)) }));
+}, { enter: loadSkills, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadSkills }] });
 
 const AiMenu = List('AI', () => [
   { label: 'Obrolan', act: () => open(AiChat) },
+  { label: 'Skill Saya', act: () => open(Skills) },
   { label: 'Pengaturan AI', act: () => open(AiSettings) },
 ]);
 

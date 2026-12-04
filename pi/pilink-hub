@@ -44,6 +44,7 @@ W1_DIR = "/sys/bus/w1/devices"       # needs dtoverlay=w1-gpio in /boot/firmware
 UART_DEV = "/dev/serial0"            # needs enable_uart=1 in /boot/firmware/config.txt
 AI_CONF = os.path.expanduser("~/.config/pilink/ai.json")
 AI_KEY = os.path.expanduser("~/.config/pilink/ai.key")  # chmod 600, never sent back to the page
+SKILLS_DIR = os.path.expanduser("~/.config/pilink/skills")
 
 try:
     import lgpio                      # ships as python3-lgpio on Raspberry Pi OS (Pi 5's gpiochip driver)
@@ -490,6 +491,47 @@ def onewire_list():
     return {"ok": True, "devices": devices}
 
 
+# The AI chat's "self-programming" capability (inspired by espressif/esp-claw's chat-driven Lua
+# scripting, reworked here as a small sandboxed Python surface over PiLink's own device API).
+SKILL_PROMPT = (
+    "Kamu juga bisa menulis skrip otomasi untuk Raspberry Pi yang tersambung ke tablet ini. Kalau "
+    "user memintamu mengotomasi atau mengendalikan perangkat (GPIO, sensor 1-Wire, UART, sensor "
+    "tablet, WiFi/Bluetooth, kamera, mikrofon, NFC, inframerah), balas HANYA dengan satu blok kode:\n"
+    "```pilink-skill\n# <nama singkat skill, satu baris>\n<kode python>\n```\n"
+    "tanpa penjelasan lain di luar blok itu. Kode hanya boleh memakai objek `pi` yang sudah tersedia, "
+    "tanpa import apa pun (tidak ada modul lain yang bisa diakses). Fungsi yang ada di `pi`:\n"
+    "  pi.gpio_mode(pin, 'in'|'out'); pi.gpio_write(pin, True/False); pi.gpio_read(pin); "
+    "pi.gpio_pwm(pin, duty_persen)\n"
+    "  pi.onewire() -> daftar sensor 1-Wire [{id, family, temp}]\n"
+    "  pi.uart_send(teks); pi.uart_read() -> daftar baris terakhir\n"
+    "  pi.sensors() -> dict sensor tablet terbaru (accelerometer, gyroscope, magnetic_field, dll)\n"
+    "  pi.wifi_scan() -> {networks: [...], current}\n"
+    "  pi.bt_scan(detik=6) -> daftar perangkat Bluetooth terlihat selama jangka waktu itu\n"
+    "  pi.nfc_wait(detik=10) -> data tag NFC kalau ditempelkan dalam waktu itu, None kalau tidak\n"
+    "  pi.ir_send(file, index) -> kirim sinyal inframerah dari file .ir yang sudah ada\n"
+    "  pi.camera_ready() -> True kalau kamera tablet sedang mengirim gambar\n"
+    "  pi.mic_level() -> level suara terakhir dalam dB, atau None\n"
+    "  pi.sleep(detik) -> jeda (maksimum 30 detik per panggilan)\n"
+    "  print(...) untuk menulis ke log hasil\n"
+    "Untuk obrolan biasa (bukan permintaan otomasi), balas seperti biasa tanpa blok kode."
+)
+SKILL_SYS_MSG = {"role": "system", "content": SKILL_PROMPT}
+
+
+def extract_skill(reply):
+    """Pulls the first ```pilink-skill fenced block out of a chat reply, if any. Returns
+    {"name": str, "code": str} or None."""
+    m = re.search(r"```pilink-skill\s*\n(.*?)```", reply, re.S)
+    if not m:
+        return None
+    lines = m.group(1).strip("\n").split("\n")
+    if lines and lines[0].lstrip().startswith("#"):
+        name, code = lines[0].lstrip("# ").strip(), "\n".join(lines[1:])
+    else:
+        name, code = "Skill", "\n".join(lines)
+    return {"name": (name or "Skill")[:40], "code": code}
+
+
 class Ai:
     """A chat connection to an OpenAI-compatible /chat/completions endpoint (OpenAI, a local
     server like Ollama/LM Studio, OpenRouter, etc.) that the user points at their own choice."""
@@ -533,7 +575,9 @@ class Ai:
     def chat(self, message):
         if not self.has_key():
             return {"ok": False, "error": "Isi API key dulu di Pengaturan AI"}
-        self.history = (self.history + [{"role": "user", "content": message}])[-20:]
+        turns = [m for m in self.history if m.get("role") != "system"]
+        turns = (turns + [{"role": "user", "content": message}])[-20:]
+        self.history = [SKILL_SYS_MSG] + turns
         body = json.dumps({"model": self.conf["model"], "messages": self.history}).encode()
         req = urllib.request.Request(
             self.conf["base_url"].rstrip("/") + "/chat/completions", data=body, method="POST",
@@ -546,8 +590,160 @@ class Ai:
             return {"ok": False, "error": "HTTP %d: %s" % (e.code, e.read().decode("utf-8", "replace")[:200])}
         except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError) as e:
             return {"ok": False, "error": str(e)}
-        self.history.append({"role": "assistant", "content": reply})
-        return {"ok": True, "reply": reply, "history": self.history}
+        turns.append({"role": "assistant", "content": reply})
+        self.history = [SKILL_SYS_MSG] + turns[-20:]
+        res = {"ok": True, "reply": reply, "history": self.history}
+        skill = extract_skill(reply)
+        if skill:
+            res["skill"] = skill
+        return res
+
+
+class PiApi:
+    """The safe, synchronous surface an AI-authored skill script calls as `pi.*`. Each method
+    wraps an already-existing Hub capability; exceptions bubble up to run_skill's own handler,
+    so there's no redundant try/except here."""
+
+    def __init__(self, hub):
+        self._hub = hub
+
+    def gpio_mode(self, pin, mode):
+        self._hub.gpio.set_mode(int(pin), mode)
+
+    def gpio_write(self, pin, value):
+        self._hub.gpio.write(int(pin), bool(value))
+
+    def gpio_read(self, pin):
+        return self._hub.gpio.read(int(pin))
+
+    def gpio_pwm(self, pin, duty):
+        self._hub.gpio.pwm_set(int(pin), int(duty))
+
+    def onewire(self):
+        r = onewire_list()
+        return r.get("devices", []) if r.get("ok") else []
+
+    def uart_send(self, text):
+        self._hub.uart.want()
+        self._hub.uart.send(text)
+
+    def uart_read(self):
+        self._hub.uart.want()
+        return list(self._hub.uart.lines[-40:])
+
+    def sensors(self):
+        return dict(self._hub.sensors.latest)
+
+    def wifi_scan(self):
+        return self._hub.dev.request({"cmd": "wifi", "scan": True})
+
+    def bt_scan(self, seconds=6):
+        r = self._hub.dev.request({"cmd": "bt_scan", "seconds": seconds})
+        if not r.get("ok"):
+            return []
+        found = {}
+        seq = self._hub.dev.seq
+        deadline = time.time() + seconds + 1
+        while time.time() < deadline:
+            seq, events = self._hub.dev.since(seq)
+            for e in events:
+                if e.get("event") == "bt_device":
+                    found[e["address"]] = {"address": e["address"], "name": e.get("name"),
+                                            "rssi": e.get("rssi"), "ble": e.get("ble")}
+                elif e.get("event") == "bt_done":
+                    return list(found.values())
+            time.sleep(0.3)
+        return list(found.values())
+
+    def nfc_wait(self, seconds=10):
+        self._hub.dev.request({"cmd": "nfc", "on": True})
+        seq = self._hub.dev.seq
+        deadline = time.time() + seconds
+        try:
+            while time.time() < deadline:
+                seq, events = self._hub.dev.since(seq)
+                for e in events:
+                    if e.get("event") == "nfc_tag":
+                        return e
+                time.sleep(0.3)
+            return None
+        finally:
+            self._hub.dev.request({"cmd": "nfc", "on": False})
+
+    def ir_send(self, file, index):
+        sig = parse_ir_file(self._hub.ir_path(file))[int(index)]
+        freq, pattern = encode_ir(sig)
+        return self._hub.dev.request({"cmd": "ir", "freq": freq, "pattern": pattern})
+
+    def camera_ready(self):
+        self._hub.camera.want()
+        return self._hub.camera.frame is not None
+
+    def mic_level(self):
+        self._hub.mic.want()
+        return self._hub.mic.levels[-1] if self._hub.mic.levels else None
+
+    def sleep(self, seconds):
+        time.sleep(max(0, min(float(seconds), 30)))
+
+
+def run_skill(code, piapi, timeout=60):
+    """Runs an AI-authored skill with no builtins except `pi` and `print`, capturing stdout.
+    A script that doesn't finish within `timeout` is reported as timed out; the thread itself
+    is left running (everything it can call is already time-bounded on its own)."""
+    import io
+    out = io.StringIO()
+    result = {}
+
+    def target():
+        env = {"__builtins__": {}, "pi": piapi, "print": lambda *a, **k: print(*a, **dict(k, file=out))}
+        try:
+            exec(compile(code, "<skill>", "exec"), env)
+            result["ok"] = True
+        except Exception as e:
+            result["ok"] = False
+            result["error"] = str(e)
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        return {"ok": False, "output": out.getvalue(), "error": "Melebihi batas waktu %ds" % timeout}
+    result["output"] = out.getvalue()
+    return result
+
+
+def skill_path(name):
+    safe = re.sub(r"[^A-Za-z0-9 _-]", "", name).strip() or "skill"
+    return os.path.join(SKILLS_DIR, safe + ".json")
+
+
+def skill_list():
+    os.makedirs(SKILLS_DIR, exist_ok=True)
+    rows = []
+    for name in sorted(os.listdir(SKILLS_DIR)):
+        if name.endswith(".json"):
+            try:
+                with open(os.path.join(SKILLS_DIR, name), encoding="utf-8") as f:
+                    rows.append(json.load(f))
+            except (OSError, ValueError):
+                pass
+    return rows
+
+
+def skill_save(name, code):
+    os.makedirs(SKILLS_DIR, exist_ok=True)
+    with open(skill_path(name), "w", encoding="utf-8") as f:
+        json.dump({"name": name, "code": code}, f)
+    return {"ok": True}
+
+
+def skill_delete(name):
+    try:
+        os.remove(skill_path(name))
+    except OSError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True}
 
 
 def archive_path(rel):
@@ -585,6 +781,7 @@ class Hub:
         self.uart = Uart()
         self.gpio = Gpio()
         self.ai = Ai()
+        self.piapi = PiApi(self)
 
     def ir_files(self):
         os.makedirs(IR_DIR, exist_ok=True)
@@ -660,6 +857,14 @@ class Hub:
             if "message" in body:
                 return self.ai.chat(body["message"])
             return {"ok": True, "history": self.ai.history}
+        if path == "/api/skill_run":
+            return run_skill(body["code"], self.piapi)
+        if path == "/api/skill_save":
+            return skill_save(body["name"], body["code"])
+        if path == "/api/skill_delete":
+            return skill_delete(body["name"])
+        if path == "/api/skills":
+            return {"ok": True, "skills": skill_list()}
         if path == "/api/archive":
             if body.get("delete"):
                 try:
