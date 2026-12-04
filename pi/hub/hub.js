@@ -108,6 +108,13 @@ const ICONS = {
   speaker: ['....#.....', '...##..#..', '..#.#...#.', '##..#.#..#', '#...#..#.#', '#...#..#.#', '##..#.#..#', '..#.#...#.', '...##..#..', '....#.....'],
   gear: ['...#..#...', '.#.####.#.', '..#....#..', '##..##..##', '.#.#..#.#.', '.#.#..#.#.', '##..##..##', '..#....#..', '.#.####.#.', '...#..#...'],
   info: ['..######..', '.#......#.', '#...##...#', '#........#', '#...##...#', '#...##...#', '#...##...#', '#...##...#', '.#......#.', '..######..'],
+  gpio: ['..........', '.#.#.#.#..', '..........', '.#.#.#.#..', '..........', '.#.#.#.#..', '..........', '.#.#.#.#..', '..........', '..........'],
+  onewire: ['...##.....', '..#..#....', '..#..#....', '..#..#....', '..#..#....', '.#.##.#...', '#..##..#..', '#..##..#..', '.#.##.#...', '..####....'],
+  archive: ['..........', '.##.......', '.########.', '.#......#.', '.#......#.', '.#......#.', '.#......#.', '.#......#.', '.########.', '..........'],
+  music: ['......##..', '......#.#.', '......#.#.', '......#.#.', '....###.#.', '...#...#..', '..#....#..', '..#....#..', '...####...', '..........'],
+  clock: ['...####...', '.#......#.', '#...#....#', '#...#....#', '#...##...#', '#........#', '.#......#.', '...####...', '..........', '..........'],
+  snake: ['..........', '.####.....', '.#........', '.#.####...', '.....#....', '.....#.###', '..........', '..........', '..........', '..........'],
+  uart: ['..........', '..#.......', '...#......', '....#.....', '...#......', '..#.......', '..........', '....###...', '..........', '..........'],
 };
 
 function icon(name, x, y) {
@@ -121,7 +128,7 @@ function icon(name, x, y) {
 const S = {
   daemon: false, connected: false, info: null, infoAt: 0, sensors: {}, mic: [], autostart: true, time: '--:--',
   seq: 0, started: false, loc: null, gnss: null, gpsOn: false, cell: null, wifi: null, bt: {}, bonded: [],
-  btScanning: false, nfc: null, irFiles: null, irDir: '', irSignals: null,
+  btScanning: false, nfc: null, irFiles: null, irDir: '', irSignals: null, uart: [], uartBaud: 9600,
 };
 let stack = [], toast = null, busy = null, camImg = null, dirty = true;
 let lastInput = performance.now();
@@ -151,7 +158,10 @@ function say(msg) {
 // Send a command to the tablet; errors become a message on the screen.
 // Flipper Zero's own notification tunes (notification_messages.c in its firmware), played as a
 // square wave like its buzzer: [note, ms], null = silence.
-const NOTES = { c4: 261.63, e4: 329.63, g4: 392, c5: 523.25, e5: 659.25, g5: 783.99, c6: 1046.5 };
+const NOTES = {
+  c4: 261.63, d4: 293.66, e4: 329.63, f4: 349.23, g4: 392, a4: 440, b4: 493.88,
+  c5: 523.25, d5: 587.33, e5: 659.25, f5: 698.46, g5: 783.99, a5: 880, b5: 987.77, c6: 1046.5,
+};
 const TUNES = {
   success: [['c5', 50], ['e5', 50], ['g5', 50], ['c6', 50]],
   semi: [['c4', 50], ['e4', 50], ['g4', 50], [null, 50], ['c5', 50]],
@@ -550,6 +560,282 @@ const Info = List('Info', () => {
   ]);
 }, { soft: () => [BACK, null, { label: 'SEGARKAN', fn: refreshInfo }] });
 
+// ---------------------------------------------------------------- GPIO ---
+
+async function loadGpio() {
+  try {
+    const r = await api('/api/gpio');
+    S.gpio = r.pins || [];
+    S.gpioOk = r.lgpio;
+  } catch (e) { say('Hub: ' + e.message); }
+  dirty = true;
+}
+
+// Each call updates the pin locally before the server answers, so repeated fast presses (e.g. holding
+// left/right for PWM) build on what was just requested instead of a response that hasn't arrived yet.
+async function setGpioMode(pin, mode) {
+  const row = pinRow(pin);
+  row.mode = mode; row.value = mode === 'out' ? 0 : null; row.pwm = null;
+  dirty = true;
+  try { const r = await api('/api/gpio', { pin, mode }); S.gpio = r.pins; } catch (e) { say('Hub: ' + e.message); }
+  dirty = true;
+}
+
+async function gpioWrite(pin, value) {
+  const row = pinRow(pin);
+  row.mode = 'out'; row.value = value ? 1 : 0; row.pwm = null;
+  dirty = true;
+  try { const r = await api('/api/gpio', { pin, write: value ? 1 : 0 }); S.gpio = r.pins; } catch (e) { say('Hub: ' + e.message); }
+  dirty = true;
+}
+
+async function gpioPwm(pin, duty) {
+  const row = pinRow(pin);
+  row.mode = 'out'; row.pwm = duty;
+  dirty = true;
+  try { const r = await api('/api/gpio', { pin, pwm: duty }); S.gpio = r.pins; } catch (e) { say('Hub: ' + e.message); }
+  dirty = true;
+}
+
+async function gpioRead(pin) {
+  try {
+    const r = await api('/api/gpio?read=' + pin);
+    const row = (S.gpio || []).find(p => p.pin === pin);
+    if (row) row.value = r.value;
+  } catch (e) { /* the next poll shows the hub as disconnected */ }
+  dirty = true;
+}
+
+function pinRow(pin) { return (S.gpio || []).find(p => p.pin === pin) || {}; }
+
+function GpioPin(pin) {
+  return List('GPIO ' + pin, () => {
+    const row = pinRow(pin);
+    return [
+      { label: 'Mode', value: row.mode === 'out' ? 'OUTPUT' : row.mode === 'in' ? 'INPUT' : '-' },
+      { label: 'Nilai', value: row.value == null ? '-' : (row.value ? 'HIGH' : 'LOW') },
+      { label: 'PWM (duty)', value: row.pwm == null ? '-' : row.pwm + '%' },
+      { label: '◀ ▶ : ubah duty PWM (hanya output)' },
+    ];
+  }, {
+    gpioPin: pin,
+    soft: () => [BACK,
+      { label: pinRow(pin).mode === 'out' ? 'JADI INPUT' : 'JADI OUTPUT', fn: () => setGpioMode(pin, pinRow(pin).mode === 'out' ? 'in' : 'out') },
+      { label: 'TOGGLE', fn: () => { const row = pinRow(pin); if (row.mode === 'out') gpioWrite(pin, !row.value); else say('Jadikan output dulu'); } }],
+    key(k) {
+      if (k === 'left' || k === 'right') {
+        const row = pinRow(pin);
+        if (row.mode !== 'out') { say('Jadikan output dulu'); return true; }
+        gpioPwm(pin, Math.max(0, Math.min(100, (row.pwm || 0) + (k === 'right' ? 10 : -10))));
+        return true;
+      }
+      return false;
+    },
+  });
+}
+
+const Gpio = List('GPIO', () => {
+  if (!S.gpio) return [{ label: 'Membaca...' }];
+  if (S.gpioOk === false) return [{ label: 'python3-lgpio belum' }, { label: 'terpasang di Pi' }];
+  return S.gpio.map(p => ({
+    label: 'GPIO ' + p.pin,
+    value: p.mode === 'out' ? (p.pwm != null ? p.pwm + '%' : (p.value ? 'HIGH' : 'LOW'))
+      : p.mode === 'in' ? (p.value == null ? '' : (p.value ? 'HIGH' : 'LOW')) : '-',
+    act: () => open(GpioPin(p.pin)),
+  }));
+}, { enter: loadGpio, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadGpio }] });
+
+// ----------------------------------------------------------------- UART ---
+
+const BAUDS = [9600, 19200, 38400, 57600, 115200];
+
+async function pollUart() {
+  try {
+    const r = await api('/api/uart?baud=' + S.uartBaud);
+    S.uart = r.lines || [];
+  } catch (e) { /* the hub-down card already covers this */ }
+  dirty = true;
+}
+
+function cycleBaud() {
+  S.uartBaud = BAUDS[(BAUDS.indexOf(S.uartBaud) + 1) % BAUDS.length];
+  dirty = true;
+}
+
+function sendUart(text) {
+  api('/api/uart', { send: text }).catch(e => say('Hub: ' + e.message));
+}
+
+function showUartInput() {
+  const el = document.getElementById('uartin');
+  el.value = '';
+  document.getElementById('uartbar').classList.add('show');
+  el.focus();
+}
+
+const UartScreen = List('UART', () => [], {
+  draw() {
+    const lines = (S.uart || []).slice(-10);
+    lines.forEach((l, i) => text(clip(l, 370), 4, LIST_Y + 14 + i * 16));
+    text('Baud: ' + S.uartBaud, W - 4, LIST_Y + 14, 'right');
+  },
+  enter: () => { S.uart = []; pollUart(); },
+  soft: () => [BACK, { label: 'KIRIM', fn: showUartInput }, { label: 'BAUD', fn: cycleBaud }],
+});
+
+// -------------------------------------------------------------- 1-Wire ---
+
+async function loadOnewire() {
+  try { S.onewire = await api('/api/onewire'); } catch (e) { S.onewire = { ok: false, error: e.message }; }
+  dirty = true;
+}
+
+const Onewire = List('1-Wire', () => {
+  const r = S.onewire;
+  if (!r) return [{ label: 'Membaca...' }];
+  if (!r.ok) return wrap(r.error, 290).map(label => ({ label }));
+  if (!r.devices.length) return [{ label: 'Tidak ada alat 1-Wire' }, { label: 'Tempelkan DS18B20 / iButton' }];
+  return r.devices.map(d => ({
+    label: d.family === '28' ? 'Suhu ' + d.id.slice(3) : 'iButton ' + d.id,
+    value: d.temp != null ? d.temp.toFixed(1) + '°C' : d.family,
+  }));
+}, { enter: loadOnewire, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadOnewire }] });
+
+// -------------------------------------------------------------- Archive ---
+
+async function loadArchive() {
+  try {
+    const r = await api('/api/archive');
+    S.archive = r.files || [];
+    S.archiveDir = r.dir || '';
+  } catch (e) { say('Hub: ' + e.message); }
+  dirty = true;
+}
+
+function ArchiveFile(path) {
+  return List(path.split('/').pop(), () => [
+    { label: 'Path', value: path },
+  ], {
+    soft: () => [BACK, null, {
+      label: 'HAPUS', fn: async () => {
+        try { await api('/api/archive', { delete: path }); } catch (e) { say('Hub: ' + e.message); return; }
+        pop(); dirty = true; loadArchive();
+      },
+    }],
+  });
+}
+
+const Archive = List('Archive', () => {
+  if (!S.archive) return [{ label: 'Membaca...' }];
+  if (!S.archive.length) return [{ label: 'Belum ada file di' }, { label: S.archiveDir }];
+  return S.archive.map(f => ({ label: f.path, value: (f.size / 1024).toFixed(1) + ' KB', act: () => open(ArchiveFile(f.path)) }));
+}, { enter: loadArchive, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadArchive }] });
+
+// --------------------------------------------------------- Music Player ---
+
+const SONGS = {
+  scale: [['c4', 180], ['d4', 180], ['e4', 180], ['f4', 180], ['g4', 180], ['a4', 180], ['b4', 180], ['c5', 280]],
+  fanfare: [['c4', 150], ['e4', 150], ['g4', 150], ['c5', 300], [null, 100], ['g4', 150], ['c5', 450]],
+};
+
+function playSong(name) {
+  if (!S.sound) return say('Nyalakan "Suara hub" di Pengaturan dulu');
+  try {
+    actx = actx || new AudioContext();
+    if (actx.state === 'suspended') actx.resume();
+    let t = actx.currentTime + 0.02;
+    for (const [note, ms] of SONGS[name]) {
+      if (note) {
+        const o = actx.createOscillator(), v = actx.createGain();
+        o.type = 'square'; o.frequency.value = NOTES[note]; v.gain.value = 0.05;
+        o.connect(v).connect(actx.destination);
+        o.start(t); o.stop(t + ms / 1000);
+      }
+      t += ms / 1000;
+    }
+  } catch (e) { /* no audio output: stay silent */ }
+}
+
+const Music = List('Music Player', () => [
+  { label: 'Skala Do Re Mi', act: () => playSong('scale') },
+  { label: 'Fanfare', act: () => playSong('fanfare') },
+  { label: 'Nada tersambung', act: () => beep('success') },
+  { label: 'Nada terputus', act: () => beep('error') },
+]);
+
+// ---------------------------------------------------------------- Clock ---
+
+const DAYS_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+const Clock = List('Jam', () => [], {
+  tick: true,
+  draw() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0'), mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    g.font = '40px Unifont';
+    text(hh + ':' + mm, W / 2, 110, 'center');
+    g.font = FONT;
+    text(ss + ' dtk', W / 2, 132, 'center');
+    text(DAYS_ID[now.getDay()] + ', ' + now.toLocaleDateString('id-ID'), W / 2, 154, 'center');
+  },
+});
+
+// --------------------------------------------------------------- Snake ---
+
+const SNAKE_CELL = 6, SNAKE_COLS = Math.floor(W / SNAKE_CELL), SNAKE_ROWS = Math.floor((SOFT_Y - LIST_Y) / SNAKE_CELL);
+
+function randFood(body) {
+  let f;
+  do { f = [Math.floor(Math.random() * SNAKE_COLS), Math.floor(Math.random() * SNAKE_ROWS)]; }
+  while (body.some(s => s[0] === f[0] && s[1] === f[1]));
+  return f;
+}
+
+function newSnake() {
+  const body = [[8, 8], [7, 8], [6, 8]];
+  return { body, dir: [1, 0], nextDir: [1, 0], food: randFood(body), score: 0, over: false, last: 0, step: 140 };
+}
+
+let snk = newSnake();
+
+function snakeStep(now) {
+  if (snk.over || now - snk.last < snk.step) return;
+  snk.last = now;
+  snk.dir = snk.nextDir;
+  const head = snk.body[0];
+  const nh = [head[0] + snk.dir[0], head[1] + snk.dir[1]];
+  if (nh[0] < 0 || nh[0] >= SNAKE_COLS || nh[1] < 0 || nh[1] >= SNAKE_ROWS || snk.body.some(s => s[0] === nh[0] && s[1] === nh[1])) {
+    snk.over = true; beep('error'); return;
+  }
+  snk.body.unshift(nh);
+  if (nh[0] === snk.food[0] && nh[1] === snk.food[1]) { snk.score++; snk.food = randFood(snk.body); beep('semi'); }
+  else snk.body.pop();
+}
+
+const Snake = List('Snake', () => [], {
+  tick: true,
+  draw() {
+    snakeStep(performance.now());
+    const ox = (W - SNAKE_COLS * SNAKE_CELL) / 2, oy = LIST_Y;
+    snk.body.forEach(([x, y]) => g.fillRect(ox + x * SNAKE_CELL, oy + y * SNAKE_CELL, SNAKE_CELL - 1, SNAKE_CELL - 1));
+    g.fillRect(ox + snk.food[0] * SNAKE_CELL + 1, oy + snk.food[1] * SNAKE_CELL + 1, SNAKE_CELL - 3, SNAKE_CELL - 3);
+    text('Skor: ' + snk.score, W / 2, SOFT_Y - 4, 'center');
+    if (snk.over) text('Tekan OK untuk ulang', W / 2, LIST_Y + 20, 'center');
+  },
+  key(k) {
+    const map = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+    if (map[k]) {
+      const d = map[k];
+      if (!(d[0] === -snk.dir[0] && d[1] === -snk.dir[1])) snk.nextDir = d;
+      return true;
+    }
+    if (k === 'ok') { if (snk.over) snk = newSnake(); return true; }
+    return false;
+  },
+  leave() { snk = newSnake(); },
+});
+
 const APPS = [
   ['camera', 'Kamera', Camera, () => onoff('camera')],
   ['mic', 'Mikrofon', Mic, () => onoff('mic')],
@@ -562,6 +848,13 @@ const APPS = [
   ['sensor', 'Sensor', Sensors, () => onoff('sensors')],
   ['globe', 'Internet', Internet, () => onoff('internet')],
   ['speaker', 'Speaker', Speaker, () => onoff('audio')],
+  ['gpio', 'GPIO', Gpio, () => '', true],
+  ['uart', 'UART', UartScreen, () => '', true],
+  ['onewire', '1-Wire', Onewire, () => '', true],
+  ['archive', 'Archive', Archive, () => '', true],
+  ['music', 'Music Player', Music, () => '', true],
+  ['clock', 'Jam', Clock, () => '', true],
+  ['snake', 'Snake', Snake, () => '', true],
   ['gear', 'Pengaturan', Settings, () => '', true],
   ['info', 'Info', Info, () => '', true],
 ];
@@ -698,6 +991,7 @@ function render() {
 
 function loop() {
   if (toast && performance.now() > toast.until) { toast = null; dirty = true; }
+  if (cur().tick) dirty = true;
   if (dirty) { dirty = false; render(); }
   requestAnimationFrame(loop);
 }
@@ -817,6 +1111,12 @@ for (const id of ['back', 'helpbtn', 'min', 'close']) {
 document.getElementById('back').addEventListener('click', () => press('back'));
 document.getElementById('helpbtn').addEventListener('click', toggleHelp);
 
+document.getElementById('uartin').addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { sendUart(e.target.value); document.getElementById('uartbar').classList.remove('show'); e.target.blur(); }
+  else if (e.key === 'Escape') { document.getElementById('uartbar').classList.remove('show'); e.target.blur(); }
+});
+
 // The GTK window in pilink-hub has no frame: the page asks it to fit the device body, to move and to close.
 const host = msg => window.webkit && webkit.messageHandlers && webkit.messageHandlers.hub && webkit.messageHandlers.hub.postMessage(JSON.stringify(msg));
 const dev = document.getElementById('dev');
@@ -841,6 +1141,8 @@ rescale();
 setInterval(() => {
   const s = cur();
   if (s.camera || s.mic) api('/api/preview', { camera: !!s.camera, mic: !!s.mic }).catch(() => {});
+  if (s.gpioPin != null && pinRow(s.gpioPin).mode === 'in') gpioRead(s.gpioPin);
+  if (s === UartScreen) pollUart();
 }, 1000);
 
 async function camLoop() {

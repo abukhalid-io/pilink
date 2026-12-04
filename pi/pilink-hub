@@ -32,10 +32,24 @@ from urllib.parse import parse_qs, urlparse
 RUN_DIR = os.environ.get("PILINK_RUN_DIR", "/run/pilink")
 WEB_DIR = os.environ.get("PILINK_HUB_WEB", "/usr/share/pilink/hub")
 IR_DIR = os.path.expanduser("~/PiLink/ir")
+ARCHIVE_DIR = os.path.expanduser("~/PiLink")
 NO_AUTOSTART = os.path.expanduser("~/.config/pilink/no-hub-autostart")
 NO_SOUND = os.path.expanduser("~/.config/pilink/no-hub-sound")
 CAMERA_DEV = "/dev/video42"
 CAM_W, CAM_H = 192, 108
+GPIO_PINS = list(range(2, 28))      # usable BCM pins on the 40-pin header
+W1_DIR = "/sys/bus/w1/devices"       # needs dtoverlay=w1-gpio in /boot/firmware/config.txt
+UART_DEV = "/dev/serial0"            # needs enable_uart=1 in /boot/firmware/config.txt
+
+try:
+    import lgpio                      # ships as python3-lgpio on Raspberry Pi OS (Pi 5's gpiochip driver)
+except ImportError:
+    lgpio = None
+
+try:
+    import serial                     # python3-serial
+except ImportError:
+    serial = None
 
 # --------------------------------------------------------------- infrared ---
 
@@ -332,6 +346,169 @@ class MicMeter(Worker):
             self.levels = []
 
 
+class Uart(Worker):
+    """Lines read from the Pi's UART (/dev/serial0); queued text is written out as it is sent."""
+
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+        self.baud = 9600
+        self.to_send = []
+
+    def run_once(self):
+        if not os.path.exists(UART_DEV):
+            self.lines = ["(UART belum aktif: tambahkan enable_uart=1 di /boot/firmware/config.txt, reboot Pi)"]
+            time.sleep(2)
+            return
+        if serial is None:
+            self.lines = ["(python3-serial belum terpasang di Pi)"]
+            time.sleep(2)
+            return
+        try:
+            ser = serial.Serial(UART_DEV, self.baud, timeout=0.2)
+        except OSError as e:
+            self.lines = [str(e)]
+            time.sleep(2)
+            return
+        try:
+            while self.wanted():
+                while self.to_send:
+                    ser.write(self.to_send.pop(0))
+                data = ser.read(256)
+                if data:
+                    self.lines = (self.lines + [data.decode("utf-8", "replace")])[-100:]
+        finally:
+            ser.close()
+
+    def send(self, text):
+        self.to_send.append((text + "\r\n").encode())
+
+
+class Gpio:
+    """Digital in/out and software PWM on the 40-pin header, through lgpio (Pi 5's gpiochip driver)."""
+
+    def __init__(self):
+        self.h = None
+        self.mode = {}    # pin -> "in" | "out"
+        self.value = {}   # pin -> last read/written level
+        self.pwm = {}      # pin -> duty % while software PWM runs
+        self.lock = threading.Lock()
+
+    def chip(self):
+        if self.h is None:
+            if lgpio is None:
+                raise RuntimeError("python3-lgpio belum terpasang di Pi")
+            self.h = lgpio.gpiochip_open(0)
+        return self.h
+
+    def set_mode(self, pin, mode):
+        h = self.chip()
+        with self.lock:
+            if self.mode.get(pin) and self.mode[pin] != mode:
+                try:
+                    lgpio.gpio_free(h, pin)
+                except Exception:
+                    pass
+                self.pwm.pop(pin, None)
+            if mode == "out":
+                lgpio.gpio_claim_output(h, pin, 0)
+                self.value[pin] = 0
+            else:
+                lgpio.gpio_claim_input(h, pin)
+            self.mode[pin] = mode
+
+    def write(self, pin, value):
+        if self.mode.get(pin) != "out":
+            self.set_mode(pin, "out")
+        lgpio.gpio_write(self.chip(), pin, 1 if value else 0)
+        self.value[pin] = 1 if value else 0
+        self.pwm.pop(pin, None)
+
+    def pwm_set(self, pin, duty):
+        if self.mode.get(pin) != "out":
+            self.set_mode(pin, "out")
+        lgpio.tx_pwm(self.chip(), pin, 1000, duty)  # 1 kHz software PWM
+        self.pwm[pin] = duty
+
+    def read(self, pin):
+        if self.mode.get(pin) != "in":
+            self.set_mode(pin, "in")
+        v = lgpio.gpio_read(self.chip(), pin)
+        self.value[pin] = v
+        return v
+
+    def status(self):
+        return [{"pin": p, "mode": self.mode.get(p, "-"), "value": self.value.get(p),
+                 "pwm": self.pwm.get(p)} for p in GPIO_PINS]
+
+
+def i2c_scan():
+    if lgpio is None:
+        return {"ok": False, "error": "python3-lgpio belum terpasang di Pi"}
+    try:
+        h = lgpio.i2c_open(1, 0x03)
+        lgpio.i2c_close(h)
+    except Exception:
+        return {"ok": False, "error": "Bus I2C-1 tidak aktif. Tambahkan dtparam=i2c_arm=on "
+                                       "di /boot/firmware/config.txt lalu reboot Pi."}
+    found = []
+    for addr in range(0x03, 0x78):
+        try:
+            h = lgpio.i2c_open(1, addr)
+            lgpio.i2c_read_byte(h)
+            found.append("0x%02x" % addr)
+        except Exception:
+            pass
+        finally:
+            try:
+                lgpio.i2c_close(h)
+            except Exception:
+                pass
+    return {"ok": True, "found": found}
+
+
+def onewire_list():
+    if not os.path.isdir(W1_DIR):
+        return {"ok": False, "error": "1-Wire belum aktif. Tambahkan dtoverlay=w1-gpio "
+                                       "di /boot/firmware/config.txt lalu reboot Pi."}
+    devices = []
+    for name in sorted(os.listdir(W1_DIR)):
+        if name == "w1_bus_master1":
+            continue
+        entry = {"id": name, "family": name.split("-")[0]}
+        if entry["family"] == "28":  # DS18B20 temperature sensor
+            try:
+                with open(os.path.join(W1_DIR, name, "w1_slave")) as f:
+                    entry["temp"] = int(f.read().strip().split("t=")[-1]) / 1000.0
+            except (OSError, ValueError):
+                entry["temp"] = None
+        devices.append(entry)
+    return {"ok": True, "devices": devices}
+
+
+def archive_path(rel):
+    base = os.path.realpath(ARCHIVE_DIR)
+    path = os.path.realpath(os.path.join(base, rel))
+    if path != base and not path.startswith(base + os.sep):
+        raise ValueError("file di luar " + ARCHIVE_DIR)
+    return path
+
+
+def archive_list():
+    os.makedirs(ARCHIVE_DIR, exist_ok=True)
+    rows = []
+    for root, _dirs, files in os.walk(ARCHIVE_DIR):
+        for name in files:
+            full = os.path.join(root, name)
+            rel = os.path.relpath(full, ARCHIVE_DIR).replace(os.sep, "/")
+            try:
+                size = os.path.getsize(full)
+            except OSError:
+                size = 0
+            rows.append({"path": rel, "size": size})
+    return sorted(rows, key=lambda r: r["path"])
+
+
 # ------------------------------------------------------------------ server ---
 
 class Hub:
@@ -341,6 +518,8 @@ class Hub:
         self.sensors = SensorClient()
         self.camera = CameraPreview()
         self.mic = MicMeter()
+        self.uart = Uart()
+        self.gpio = Gpio()
 
     def ir_files(self):
         os.makedirs(IR_DIR, exist_ok=True)
@@ -379,6 +558,40 @@ class Hub:
             except (ValueError, KeyError, IndexError) as e:
                 return {"ok": False, "error": str(e)}
             return self.dev.request({"cmd": "ir", "freq": freq, "pattern": pattern})
+        if path == "/api/gpio":
+            try:
+                if "read" in q:
+                    return {"ok": True, "value": self.gpio.read(int(q["read"][0]))}
+                if body.get("mode"):
+                    self.gpio.set_mode(int(body["pin"]), body["mode"])
+                elif "write" in body:
+                    self.gpio.write(int(body["pin"]), body["write"])
+                elif "pwm" in body:
+                    self.gpio.pwm_set(int(body["pin"]), int(body["pwm"]))
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            return {"ok": True, "pins": self.gpio.status(), "lgpio": lgpio is not None}
+        if path == "/api/i2c_scan":
+            return i2c_scan()
+        if path == "/api/onewire":
+            return onewire_list()
+        if path == "/api/uart":
+            if "baud" in q:
+                self.uart.baud = int(q["baud"][0])
+            if body.get("send") is not None:
+                self.uart.want()
+                self.uart.send(body["send"])
+                return {"ok": True}
+            self.uart.want()
+            return {"ok": True, "lines": self.uart.lines[-40:], "baud": self.uart.baud}
+        if path == "/api/archive":
+            if body.get("delete"):
+                try:
+                    os.remove(archive_path(body["delete"]))
+                except OSError as e:
+                    return {"ok": False, "error": str(e)}
+                return {"ok": True}
+            return {"ok": True, "files": archive_list(), "dir": ARCHIVE_DIR}
         if path in ("/api/autostart", "/api/sound"):
             # Each setting is "on" unless its marker file exists.
             marker = NO_AUTOSTART if path == "/api/autostart" else NO_SOUND

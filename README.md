@@ -145,8 +145,17 @@ Kalau menu utama didiamkan 8 detik, lumba-lumba Flipper Zero muncul (membaca buk
 | Sensor | semua nilai sensor + waterpass dari akselerometer |
 | Speaker | speaker tablet nyala/mati, volume tablet (◀ ▶ atau X/C), uji bunyi |
 | Internet | nyala/mati |
+| GPIO | 26 pin (BCM2–27): jadikan input/output, baca/tulis nilai, PWM perangkat lunak (◀ ▶ atur duty) |
+| UART | terminal serial (`/dev/serial0`): baris masuk, kirim teks, ganti baud |
+| 1-Wire | suhu DS18B20 dan ID iButton dari `/sys/bus/w1/devices` |
+| Archive | daftar file di `~/PiLink` (mis. `.ir`), bisa dihapus |
+| Music Player | beberapa nada bawaan (skala, fanfare, nada sambung/putus) |
+| Jam | jam digital + tanggal |
+| Snake | game Snake klasik dengan d-pad |
 | Pengaturan | semua fitur di atas, buka hub otomatis, suara hub |
 | Info Tablet | model, Android, baterai, hardware yang ada |
+
+Menu GPIO, UART, 1-Wire, Archive, Music Player, Jam, dan Snake berjalan langsung di Pi (tidak perlu tablet tersambung). GPIO dan PWM lewat `python3-lgpio`; UART lewat `python3-serial`. 1-Wire dan UART perlu diaktifkan sendiri di `/boot/firmware/config.txt` (`dtoverlay=w1-gpio` dan `enable_uart=1`) lalu reboot — hub menampilkan pesan kalau belum aktif. I2C bisa dipindai dari channel `device.sock` yang sama (`dtparam=i2c_arm=on` untuk mengaktifkan).
 
 Fitur yang tidak ada di tablet ditampilkan "tidak ada". Izin lokasi, telepon, dan Bluetooth diminta di tablet saat pertama dipakai.
 

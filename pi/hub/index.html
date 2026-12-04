@@ -22,7 +22,7 @@ body { display: grid; place-items: center; }
 .led.on.warn i { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
 #helpbtn { margin-top: 12px; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: #ddd; font-size: 18px; cursor: pointer; }
 #mid { display: flex; flex-direction: column; align-items: center; gap: 14px; }
-#bezel { background: #0c0c0c; padding: 12px; border-radius: 14px; }
+#bezel { position: relative; background: #0c0c0c; padding: 12px; border-radius: 14px; }
 #lcd { display: block; width: calc(384px * var(--s)); height: calc(216px * var(--s)); image-rendering: pixelated; border-radius: 4px; touch-action: none; cursor: pointer; }
 #soft { display: flex; gap: 10px; }
 #soft button { width: calc(384px * var(--s) / 5 - 8px); height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: #9a9a9a; font-size: 12px; letter-spacing: .08em; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
@@ -49,6 +49,9 @@ body { display: grid; place-items: center; }
 #help.show { display: grid; }
 #help div { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 24px 32px; color: #ddd; font-size: 15px; line-height: 2; }
 #help kbd { display: inline-block; min-width: 34px; text-align: center; border: 1px solid #555; border-radius: 6px; padding: 0 8px; margin-right: 8px; background: #2a2a2a; font: 13px system-ui; }
+#uartbar { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; z-index: 5; }
+#uartbar.show { display: block; }
+#uartbar input { width: calc(384px * var(--s) - 60px); padding: 10px 12px; border-radius: 10px; border: 2px solid var(--orange); background: #111; color: #eee; font: 15px system-ui; }
 </style>
 </head>
 <body>
@@ -63,7 +66,7 @@ body { display: grid; place-items: center; }
     <button id="helpbtn" title="Tampilkan kontrol (H)">?</button>
   </div>
   <div id="mid">
-    <div id="bezel"><canvas id="lcd" width="384" height="216"></canvas></div>
+    <div id="bezel"><canvas id="lcd" width="384" height="216"></canvas><div id="uartbar"><input id="uartin" placeholder="Ketik lalu Enter untuk kirim..."></div></div>
     <div id="soft"></div>
   </div>
   <div id="right">
