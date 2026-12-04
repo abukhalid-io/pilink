@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PiLink Hub
+Comment=Kamera, mikrofon, GPS, WiFi, Bluetooth, sensor tablet yang tersambung
+Exec=pilink-hub
+Icon=phone
+Terminal=false
+Categories=System;Utility;

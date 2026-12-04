@@ -57,6 +57,8 @@ class PiLink {
         if (err != null) onMessage?.call('${_featureName(name)}: $err');
       case 'link':
         connection.value = c.arguments as String?;
+      case 'cameraFront':
+        cameraFront.value = c.arguments as bool;
     }
   }
 

@@ -11,13 +11,14 @@ Tablet (USB-C) ── kabel ── Raspberry Pi (port USB-A)
    sensor tablet         ⇒    /run/pilink/sensors.json + sensors.sock
    kamera tablet         ⇒    webcam /dev/video42 "Tablet Camera (PiLink)"
    internet tablet (4G)  ⇒    internet Pi (hanya lewat USB)
+   GPS/WiFi/BT/seluler   ⇒    PiLink Hub (panel piksel di desktop Pi)
         semua lewat satu koneksi Android Open Accessory (USB bulk),
         atau lewat jaringan (Wi‑Fi yang sama / Tailscale) dengan PIN
 ```
 
 Pi memakai adaptornya sendiri (5V 5A). Tablet tidak bisa memberi daya ke Pi 5.
 
-> **Status:** sudah diuji di Raspberry Pi 5 asli (Pi OS Bookworm, labwc, tanpa monitor) dengan Galaxy Tab A lewat kabel USB: desktop, suara, dan internet tablet berjalan. Mikrofon dan kamera juga sudah diuji; sensor belum. Laporan berhasil/gagal sangat membantu (buka *Issue* dan sertakan `journalctl -u pilink -n 200`).
+> **Status:** sudah diuji di Raspberry Pi 5 asli (Pi OS Bookworm, labwc, tanpa monitor) dengan Galaxy Tab A lewat kabel USB: desktop, suara, dan internet tablet berjalan. Mikrofon, kamera, sensor, dan PiLink Hub (GPS, WiFi, seluler, kamera, sensor) juga sudah diuji. Bluetooth, NFC, dan inframerah belum diuji di perangkat asli. Laporan berhasil/gagal sangat membantu (buka *Issue* dan sertakan `journalctl -u pilink -n 200`).
 
 ## Pasang di Raspberry Pi (Linux)
 
@@ -123,6 +124,31 @@ Toolbar (kanan bawah, dekat jempol kanan, bisa dilipat dengan tombol paling kana
 
 Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camera (PiLink)", bisa dipakai di browser, OBS, `ffplay /dev/video42`, dll. Video H.264 1280×720 30 fps (encoder hardware tablet), di Pi di-decode `ffmpeg` ke `v4l2loopback`. Paket memasang `v4l2loopback-dkms` + header kernel; kalau kamera menolak dengan "No virtual webcam", reboot sekali. Masih gagal: `sudo apt install linux-headers-$(uname -r) v4l2loopback-dkms` lalu reboot.
 
+### PiLink Hub (panel gaya piksel di Pi)
+
+Saat tablet tersambung, Pi membuka **PiLink Hub**: panel oranye-hitam bergaya LCD piksel dengan D-pad. Bisa juga dibuka dari menu aplikasi Pi (Sistem → PiLink Hub) atau perintah `pilink-hub`. Kendali: panah, Enter = OK, Esc/Backspace = kembali; klik/ketuk dari tablet juga bisa.
+
+| Menu | Isi |
+|---|---|
+| Kamera | nyala/mati, ganti depan/belakang, pratinjau 1-bit di layar hub |
+| Mikrofon | nyala/mati, meter level suara |
+| GPS | lintang, bujur, tinggi, akurasi, kecepatan, satelit |
+| Seluler | operator, jenis jaringan, SIM, kekuatan sinyal, daftar sel |
+| WiFi | jaringan yang tersambung + hasil pindai |
+| Bluetooth | perangkat terpasang + pindai (BLE dan klasik) |
+| NFC | UID, tipe, dan isi NDEF kartu yang ditempel (kalau tablet punya NFC) |
+| Inframerah | kirim sinyal remote dari file `.ir` format Flipper di `~/PiLink/ir/` (raw, NEC, NECext, Samsung32, SIRC, RC5), kalau HP punya IR blaster |
+| Sensor | semua nilai sensor + waterpass dari akselerometer |
+| Internet, Suara Pi | nyala/mati |
+| Pengaturan | semua fitur di atas + buka hub otomatis atau tidak |
+| Info Tablet | model, Android, baterai, hardware yang ada |
+
+Fitur yang tidak ada di tablet ditampilkan "tidak ada". Izin lokasi, telepon, dan Bluetooth diminta di tablet saat pertama dipakai.
+
+Program lain di Pi juga bisa memakai tablet lewat `/run/pilink/device.sock` (baris JSON, misalnya `{"id": 1, "cmd": "wifi", "scan": true}`).
+
+Ikon dan gaya tampilan dibuat sendiri untuk PiLink. Aset resmi Flipper (firmware dan dokumentasi Flipper Devices) berlisensi GPL-3.0, sedangkan PiLink MIT, jadi tidak disalin.
+
 ### Internet tablet untuk Pi (4G)
 
 Nyalakan tombol bola dunia (Internet tablet ke Pi). Pi lalu memakai internet tablet (4G atau Wi‑Fi tablet) lewat kabel USB yang sama, bersamaan dengan remote. Tidak perlu hotspot atau tethering.
@@ -169,7 +195,7 @@ Keyboard transparan: Shift/Ctrl/Alt/Win berlaku untuk tombol berikutnya. Fn meng
 3. `pilinkd` menyalakan `wayvnc` (Wayland) atau `x11vnc` (X11) sebagai pengguna desktop, hanya di `127.0.0.1:5901`. Saat kabel dicabut, servernya dimatikan.
 4. Suara diambil dari monitor output default PipeWire (`parec`). Mikrofon tablet masuk lewat `module-pipe-source` dan dijadikan input default selama tersambung. Setelah itu input default dikembalikan.
 
-Frame di kedua arah: `type u8, channel u8, length u16 big-endian, payload`. Tipe: 1 OPEN, 2 DATA, 3 CLOSE, 4 ERROR, 5 HELLO (PIN, frame pertama lewat jaringan). Saluran: 1 vnc, 2 audio, 3 mic, 4 sensors, 5 camera (`camera:<rotasi>`). ERROR di saluran 0 = seluruh koneksi ditolak.
+Frame di kedua arah: `type u8, channel u8, length u16 big-endian, payload`. Tipe: 1 OPEN, 2 DATA, 3 CLOSE, 4 ERROR, 5 HELLO (PIN, frame pertama lewat jaringan). Saluran: 1 vnc, 2 audio, 3 mic, 4 sensors, 5 camera (`camera:<rotasi>`), 6 internet, 7 device (baris JSON; lihat `DeviceHub` di `pilinkd.py`). ERROR di saluran 0 = seluruh koneksi ditolak.
 
 Contoh baris sensor: `{"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "accuracy": 3, "t": 1764720000000}`
 
@@ -177,7 +203,7 @@ Contoh baris sensor: `{"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "ac
 
 ## Struktur
 
-- `pi/`: daemon Python, paket `.deb` (`build-deb.sh`, `debian/`), `install.sh`, unit systemd, `pilink-sensors`.
+- `pi/`: daemon Python, paket `.deb` (`build-deb.sh`, `debian/`), `install.sh`, unit systemd, `pilink-sensors`, `pilink-hub` (Tkinter).
 - `app/`: aplikasi Flutter. UI, gestur, zoom, dan keyboard ada di `lib/`. USB accessory, klien VNC, render ke Texture, audio, mic, sensor, dan input suara ada di `android/app/src/main/java/` (`com.pilink.remote.core` = protokol + VNC).
 - `tests/run_e2e.py`: uji tanpa hardware. Klien Java ⇄ `pilinkd.Session` ⇄ server VNC palsu (Raw, semua sub-encoding ZRLE, CopyRect), audio palsu, sensor hub, cek PIN jaringan.
 - `tests/fake_pi.py`: Pi simulasi (PIN 123456) untuk menguji APK di emulator; kamera di-decode ke `tests/build/camera.png`:

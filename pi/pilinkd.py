@@ -14,6 +14,8 @@ Several channels share the link; the app opens each one by service name:
   camera   tablet camera as H.264 -> the "Tablet Camera (PiLink)" webcam, /dev/video42
            (opened as "camera:<rotation>", rotation in degrees clockwise)
   internet the Pi uses the tablet's internet (USB only; see InternetService)
+  device   requests to the tablet (GPS, Wi-Fi/Bluetooth scans, cell, NFC, IR, feature switches)
+           as JSON lines, shared with Pi programs through /run/pilink/device.sock (see DeviceHub)
 
 Frame format (both directions): type u8, channel u8, length u16 big-endian, payload.
 """
@@ -403,6 +405,169 @@ class SensorService:
         pass
 
 
+def _unix_server(path, on_client):
+    """Listens on a UNIX socket any local user may use, like sensors.sock."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    os.chmod(path, 0o666)
+    srv.listen(8)
+
+    def accept():
+        while True:
+            c, _ = srv.accept()
+            threading.Thread(target=on_client, args=(c,), daemon=True).start()
+    threading.Thread(target=accept, daemon=True).start()
+
+
+class DeviceHub:
+    """Lets Pi programs (pilink-hub) use the tablet's "device" channel through /run/pilink/device.sock.
+
+    JSON lines both ways. A request {"id": n, "cmd": ...} gets exactly one reply {"id": n, "ok": ...}.
+    Lines without "id" are events (location fixes, scan results, feature changes) sent to every client.
+    The hub gives each request its own id towards the app, so several clients can share the tablet.
+    """
+
+    def __init__(self, run_dir=RUN_DIR, on_open=None):
+        self.lock = threading.Lock()
+        self.clients = []
+        self.app_send = None
+        self.pending = {}  # id towards the app -> (client, client's id)
+        self.next_id = 0
+        self.on_open = on_open
+        if run_dir and hasattr(socket, "AF_UNIX"):
+            os.makedirs(run_dir, exist_ok=True)
+            _unix_server(os.path.join(run_dir, "device.sock"), self.serve)
+
+    def _write(self, c, msg):
+        try:
+            c.sendall((json.dumps(msg) + "\n").encode())
+        except OSError:
+            with self.lock:
+                if c in self.clients:
+                    self.clients.remove(c)
+
+    def _broadcast(self, msg):
+        with self.lock:
+            clients = self.clients[:]
+        for c in clients:
+            self._write(c, msg)
+
+    def serve(self, c):
+        c.settimeout(None)
+        with self.lock:
+            self.clients.append(c)
+        try:
+            for line in c.makefile("rb"):
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict):
+                    self.request(c, msg)
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                if c in self.clients:
+                    self.clients.remove(c)
+            c.close()
+
+    def request(self, c, msg):
+        their_id = msg.get("id")
+        if msg.get("cmd") == "status":
+            self._write(c, {"id": their_id, "ok": True, "connected": self.app_send is not None})
+            return
+        with self.lock:
+            send = self.app_send
+            if send is not None:
+                self.next_id += 1
+                my_id = self.next_id
+                self.pending[my_id] = (c, their_id)
+        if send is None:
+            self._write(c, {"id": their_id, "ok": False, "error": "Tablet belum tersambung"})
+            return
+        try:
+            send((json.dumps(dict(msg, id=my_id)) + "\n").encode())
+        except Exception as e:
+            with self.lock:
+                self.pending.pop(my_id, None)
+            self._write(c, {"id": their_id, "ok": False, "error": str(e)})
+
+    def attach(self, send):
+        with self.lock:
+            self.app_send = send
+            had_clients = bool(self.clients)
+        self._broadcast({"event": "connected"})
+        if self.on_open and not had_clients:
+            threading.Thread(target=self.on_open, daemon=True).start()
+
+    def detach(self, send):
+        with self.lock:
+            if self.app_send is not send:
+                return
+            self.app_send = None
+            pending, self.pending = self.pending, {}
+        for c, their_id in pending.values():
+            self._write(c, {"id": their_id, "ok": False, "error": "Tablet terputus"})
+        self._broadcast({"event": "disconnected"})
+
+    def from_app(self, msg):
+        if "id" in msg:
+            with self.lock:
+                target = self.pending.pop(msg["id"], None)
+            if target:
+                self._write(target[0], dict(msg, id=target[1]))
+        else:
+            self._broadcast(msg)
+
+
+class DeviceService:
+    """The app's "device" channel: requests from the hub go down, replies and events come up."""
+
+    def __init__(self, hub, send):
+        self.hub = hub
+        self.send = send
+        self.buf = b""
+        hub.attach(send)
+
+    def write(self, data):
+        self.buf += data
+        *lines, self.buf = self.buf.split(b"\n")
+        for line in lines:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                log.warning("bad device line: %r", line[:80])
+                continue
+            if isinstance(msg, dict):
+                self.hub.from_app(msg)
+
+    def close(self):
+        self.hub.detach(self.send)
+
+
+def launch_hub():
+    """Opens pilink-hub on the Pi's desktop when a tablet connects (unless the user turned that off)."""
+    desk = find_desktop()
+    if desk is None:
+        return
+    _, user, env = desk
+    if os.path.exists(os.path.join(user.pw_dir, ".config/pilink/no-hub-autostart")):
+        return
+    env = dict(env, HOME=user.pw_dir, DISPLAY=env.get("DISPLAY", ":0"),
+               XAUTHORITY=os.path.join(user.pw_dir, ".Xauthority"))
+    try:
+        subprocess.Popen(as_user(user, env, ["/usr/bin/pilink-hub"]), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        log.info("opened pilink-hub on the desktop")
+    except OSError as e:
+        log.warning("cannot open pilink-hub: %s", e)
+
+
 # ------------------------------------------------------------ desktop / VNC ---
 
 def read_conf():
@@ -750,7 +915,8 @@ def usb_only(send, closed, arg):
     raise RuntimeError("Sharing the tablet's internet works only over the USB cable")
 
 
-def make_services(vnc, hub):
+def make_services(vnc, hub, device=None):
+    device = device or DeviceHub(run_dir=None)
     def audio(send, closed, arg):
         _, user, env = desktop_or_fail()
         env = {"XDG_RUNTIME_DIR": env["XDG_RUNTIME_DIR"]}
@@ -773,6 +939,7 @@ def make_services(vnc, hub):
         "sensors": lambda send, closed, arg: SensorService(hub),
         "camera": camera_service,
         "internet": InternetService,
+        "device": lambda send, closed, arg: DeviceService(device, send),
     }
 
 
@@ -949,7 +1116,7 @@ def main():
     internet_rules(False)  # leftovers, if the daemon was killed while sharing
     if "--cleanup" in sys.argv:
         return
-    services = make_services(VncServer(), SensorHub())
+    services = make_services(VncServer(), SensorHub(), DeviceHub(on_open=launch_hub))
     net_services = dict(services, internet=usb_only)
     threading.Thread(target=network_listener, args=(net_services,), daemon=True).start()
     asked = set()

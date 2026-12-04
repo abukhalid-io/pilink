@@ -377,11 +377,71 @@ def listener():
     return s
 
 
+def test_device_hub():
+    """Requests from Pi programs reach the app with ids of their own; replies go back to the asker,
+    events to everyone, and requests still waiting fail when the tablet goes away."""
+    class Client:
+        def __init__(self):
+            self.got = []
+
+        def sendall(self, b):
+            self.got += [json.loads(line) for line in b.decode().splitlines()]
+
+    hub = pilinkd.DeviceHub(run_dir=None)
+    a, b = Client(), Client()
+    hub.clients += [a, b]
+    hub.request(a, {"id": 1, "cmd": "info"})
+    assert a.got[-1] == {"id": 1, "ok": False, "error": "Tablet belum tersambung"}, a.got
+    to_app = []
+    svc = pilinkd.DeviceService(hub, to_app.append)
+    assert b.got[-1] == {"event": "connected"}, b.got
+    hub.request(a, {"id": 7, "cmd": "info"})
+    hub.request(b, {"id": 7, "cmd": "cell"})
+    ids = {m["cmd"]: m["id"] for m in (json.loads(x) for x in to_app)}
+    assert ids["info"] != ids["cell"], ids
+    svc.write(json.dumps({"id": ids["cell"], "ok": True, "operator": "X"}).encode() + b'\n{"event": "gnss", ')
+    svc.write(b'"used": 3}\n')
+    assert b.got[-2:] == [{"id": 7, "ok": True, "operator": "X"}, {"event": "gnss", "used": 3}], b.got
+    assert a.got[-1] == {"event": "gnss", "used": 3}, a.got
+    svc.close()
+    assert {"id": 7, "ok": False, "error": "Tablet terputus"} in a.got and b.got[-1] == {"event": "disconnected"}
+    print("device hub ok")
+
+
+def test_ir_encoding():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("pilink_hub", os.path.join(ROOT, "pi", "pilink-hub"))
+    spec = importlib.util.spec_from_loader("pilink_hub", loader)
+    hubmod = importlib.util.module_from_spec(spec)
+    loader.exec_module(hubmod)
+    path = os.path.join(tempfile.mkdtemp(), "tv.ir")
+    with open(path, "w") as f:
+        f.write("\n".join([
+            "Filetype: IR signals file", "Version: 1", "#",
+            "name: Power", "type: parsed", "protocol: NEC", "address: 04 00 00 00", "command: 08 00 00 00", "#",
+            "name: Mute", "type: raw", "frequency: 38000", "duty_cycle: 0.330000", "data: 9000 4500 560 560 560", "#",
+            "name: Vol", "type: parsed", "protocol: RC5", "address: 00 00 00 00", "command: 10 00 00 00", ""]))
+    power, mute, vol = hubmod.parse_ir_file(path)
+    freq, p = hubmod.encode_ir(power)
+    assert freq == 38000 and p[:2] == [9000, 4500] and len(p) == 2 + 64 + 1, p
+    # address 0x04 sent LSB first: bits 0,0,1 -> the third bit has the long space
+    assert p[3] == 560 and p[5] == 560 and p[7] == 1690, p[:8]
+    # inverted address byte: all of its bits are set except bit 2
+    assert p[2 + 16 + 1] == 1690 and p[2 + 16 + 5] == 560
+    assert hubmod.encode_ir(mute) == (38000, [9000, 4500, 560, 560, 560])
+    freq, p = hubmod.encode_ir(vol)
+    assert freq == 36000 and len(p) % 2 == 1 and all(v in (889, 1778) for v in p), p
+    print("ir encoding ok")
+
+
 def main():
     test_parser()
     test_network_pin()
     test_camera_command()
     test_usb_sync()
+    test_device_hub()
+    test_ir_encoding()
     vnc_srv, link_srv = listener(), listener()
     threading.Thread(target=fake_vnc, args=(vnc_srv,), daemon=True).start()
     run_dir = tempfile.mkdtemp()

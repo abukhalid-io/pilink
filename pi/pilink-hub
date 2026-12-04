@@ -1,0 +1,1566 @@
+#!/usr/bin/env python3
+"""PiLink Hub: a pixel-style control panel on the Pi's desktop for the connected tablet.
+
+Shows and controls what the tablet offers: camera, microphone, GPS, cellular, Wi-Fi, Bluetooth,
+NFC, infrared, sensors, internet sharing, Pi sound. Talks to pilinkd through
+/run/pilink/device.sock and /run/pilink/sensors.sock. Keyboard: arrows, Enter = OK,
+Esc/Backspace = back. Mouse or touch (through the PiLink app) works too.
+
+Infrared: put remote files in Flipper's .ir format (for example from the community IRDB)
+in ~/PiLink/ir/. Supported: raw signals and the NEC, NECext, Samsung32, SIRC and RC5 protocols.
+"""
+import array
+import glob
+import json
+import math
+import os
+import queue
+import socket
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+
+RUN_DIR = os.environ.get("PILINK_RUN_DIR", "/run/pilink")
+IR_DIR = os.path.expanduser("~/PiLink/ir")
+NO_AUTOSTART = os.path.expanduser("~/.config/pilink/no-hub-autostart")
+CAMERA_DEV = "/dev/video42"
+
+BG = "#ff8200"      # backlit LCD
+FG = "#000000"      # LCD pixels
+SHELL = "#1e1e1e"
+SHELL_EDGE = "#3a3a3a"
+W, H = 480, 240     # LCD size in dots
+ROW = 22            # menu row height in dots
+CAM_W, CAM_H = 320, 180
+
+# ------------------------------------------------------------------ icons ---
+# 16x16, drawn for PiLink.
+ICONS = {
+    "camera": """
+................
+.....######.....
+....#......#....
+.###........###.
+#..............#
+#.....####.....#
+#....#....#..#.#
+#...#..##..#...#
+#...#.#....#...#
+#...#......#...#
+#....#....#....#
+#.....####.....#
+#..............#
+.##############.
+""",
+    "mic": """
+......####......
+.....#....#.....
+.....#.##.#.....
+.....#....#.....
+.....#.##.#.....
+.....#....#.....
+...#.#....#.#...
+...#.#....#.#...
+...#..####..#...
+....#......#....
+.....######.....
+.......##.......
+.......##.......
+....########....
+""",
+    "gps": """
+.....######.....
+....#......#....
+...#........#...
+..#....##....#..
+..#...#..#...#..
+..#...#..#...#..
+..#....##....#..
+...#........#...
+...#........#...
+....#......#....
+.....#....#.....
+......#..#......
+.......##.......
+................
+..############..
+""",
+    "cell": """
+.............##.
+.............##.
+.............##.
+.........##..##.
+.........##..##.
+.........##..##.
+.....##..##..##.
+.....##..##..##.
+.....##..##..##.
+.##..##..##..##.
+.##..##..##..##.
+.##..##..##..##.
+................
+##############..
+""",
+    "wifi": """
+................
+.....######.....
+...##......##...
+.##..........##.
+#....######....#
+...##......##...
+..#..........#..
+.....######.....
+....#......#....
+................
+.......##.......
+......####......
+.......##.......
+""",
+    "bt": """
+.......#........
+.......##.......
+.......#.#......
+...#...#..#.....
+....#..#...#....
+.....#.#..#.....
+......###.......
+.......#........
+......###.......
+.....#.#..#.....
+....#..#...#....
+...#...#..#.....
+.......#.#......
+.......##.......
+.......#........
+""",
+    "nfc": """
+................
+##########......
+#........#..#...
+#..##....#...#..
+#..##....#.#..#.
+#........#..#.#.
+#........#..#.#.
+#..####..#.#..#.
+#........#...#..
+##########..#...
+""",
+    "ir": """
+..#...#...#.....
+...#..#..#......
+....#....#......
+................
+.....######.....
+....#......#....
+....#.##.#.#....
+....#......#....
+....#.####.#....
+....#......#....
+....#.#.#.#.....
+....#......#....
+....#.#.#.#.....
+....#......#....
+.....######.....
+""",
+    "sensor": """
+.....######.....
+...##......##...
+..#.....#....#..
+.#......#.....#.
+.#......#.....#.
+#.......#......#
+#....#######...#
+#.......#......#
+#.......#....#.#
+.#......#...#.#.
+.#.........#..#.
+..#..........#..
+...##......##...
+.....######.....
+""",
+    "globe": """
+.....######.....
+...##..##..##...
+..#...#..#...#..
+.#...#....#...#.
+.##############.
+#....#....#....#
+#....#....#....#
+#....#....#....#
+.##############.
+.#...#....#...#.
+..#...#..#...#..
+...##..##..##...
+.....######.....
+""",
+    "audio": """
+.......#........
+......##....#...
+.....#.#.....#..
+####...#..#...#.
+#......#...#..#.
+#......#...#..#.
+#......#...#..#.
+####...#..#...#.
+.....#.#.....#..
+......##....#...
+.......#........
+""",
+    "gear": """
+......####......
+...##.#..#.##...
+...#..#..#..#...
+....#......#....
+.###..####..###.
+#....#....#....#
+#....#....#....#
+.###..####..###.
+....#......#....
+...#..#..#..#...
+...##.#..#.##...
+......####......
+""",
+    "info": """
+.....######.....
+...##......##...
+..#....##....#..
+.#.....##.....#.
+.#............#.
+#......###.....#
+#.......##.....#
+#.......##.....#
+.#......##....#.
+.#.....####...#.
+..#..........#..
+...##......##...
+.....######.....
+""",
+}
+
+
+def make_icon(name, color, k):
+    rows = [r for r in ICONS[name].strip("\n").split("\n")]
+    img = tk.PhotoImage(width=16, height=16)
+    top = (16 - len(rows)) // 2
+    for y, row in enumerate(rows):
+        xs = [x for x, ch in enumerate(row) if ch == "#"]
+        for x in xs:
+            img.put(color, (x, top + y))
+    return img.zoom(k) if k > 1 else img
+
+
+# --------------------------------------------------------------- infrared ---
+
+def parse_ir_file(path):
+    """Signals of a Flipper-format .ir file: list of dicts with name, type and the other fields."""
+    signals, cur = [], None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or ":" not in line:
+                continue
+            key, val = (s.strip() for s in line.split(":", 1))
+            if key == "name":
+                cur = {"name": val}
+                signals.append(cur)
+            elif cur is not None:
+                cur[key] = val
+    return [s for s in signals if "type" in s]
+
+
+def _hex_bytes(s):
+    return [int(b, 16) for b in s.split()]
+
+
+def _pulse_distance(header, bits, one, zero, mark):
+    pattern = list(header)
+    for b in bits:
+        pattern += [mark, one if b else zero]
+    pattern.append(mark)
+    return pattern
+
+
+def _lsb_bits(value, count):
+    return [(value >> i) & 1 for i in range(count)]
+
+
+def encode_ir(sig):
+    """(carrier Hz, pattern in microseconds starting with "on") for one signal of an .ir file."""
+    if sig["type"] == "raw":
+        freq = int(float(sig.get("frequency", 38000)))
+        data = [abs(int(v)) for v in sig["data"].split()]
+        return freq, data
+    proto = sig.get("protocol", "")
+    a = _hex_bytes(sig.get("address", "00"))
+    c = _hex_bytes(sig.get("command", "00"))
+    if proto == "NEC":
+        bits = []
+        for byte in (a[0], a[0] ^ 0xFF, c[0], c[0] ^ 0xFF):
+            bits += _lsb_bits(byte, 8)
+        return 38000, _pulse_distance([9000, 4500], bits, 1690, 560, 560)
+    if proto == "NECext":
+        bits = []
+        for byte in (a[0], a[1] if len(a) > 1 else 0, c[0], c[1] if len(c) > 1 else c[0] ^ 0xFF):
+            bits += _lsb_bits(byte, 8)
+        return 38000, _pulse_distance([9000, 4500], bits, 1690, 560, 560)
+    if proto == "Samsung32":
+        bits = []
+        for byte in (a[0], a[0], c[0], c[0] ^ 0xFF):
+            bits += _lsb_bits(byte, 8)
+        return 38000, _pulse_distance([4500, 4500], bits, 1690, 560, 560)
+    if proto == "SIRC":
+        pattern = [2400]
+        for b in _lsb_bits(c[0], 7) + _lsb_bits(a[0], 5):
+            pattern += [600, 1200 if b else 600]
+        return 40000, pattern
+    if proto == "RC5":
+        cmd, addr = c[0] & 0x7F, a[0] & 0x1F
+        bits = [1, 0 if cmd >= 64 else 1, 0] + [(addr >> i) & 1 for i in range(4, -1, -1)] \
+            + [(cmd >> i) & 1 for i in range(5, -1, -1)]
+        levels = []
+        for b in bits:  # Manchester, 889 us half bits: 1 = off-on, 0 = on-off
+            levels += [0, 1] if b else [1, 0]
+        pattern, cur, n = [], None, 0
+        for lv in levels:
+            if lv == cur:
+                n += 889
+            else:
+                if cur is not None:
+                    pattern.append(n)
+                cur, n = lv, 889
+        pattern.append(n)
+        if levels[0] == 0:
+            pattern = pattern[1:]  # transmission starts with "on"
+        if len(pattern) % 2 == 0:
+            pattern = pattern[:-1]  # ends with "on"
+        return 36000, pattern
+    raise ValueError("protokol %s belum didukung" % (proto or "?"))
+
+
+# ------------------------------------------------------------- pi links ---
+
+class DeviceClient:
+    """JSON lines to /run/pilink/device.sock; reconnects by itself. Results go to a queue."""
+
+    def __init__(self, out):
+        self.out = out          # queue for ("reply", callback, msg) and ("event", msg)
+        self.sock = None
+        self.lock = threading.Lock()
+        self.callbacks = {}
+        self.next_id = 0
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.connect(os.path.join(RUN_DIR, "device.sock"))
+            except OSError:
+                s.close()
+                self.out.put(("event", {"event": "daemon", "running": False}))
+                time.sleep(2)
+                continue
+            with self.lock:
+                self.sock = s
+            self.out.put(("event", {"event": "daemon", "running": True}))
+            self.request("status", callback=lambda m: self.out.put(
+                ("event", {"event": "connected" if m.get("connected") else "disconnected"})))
+            try:
+                for line in s.makefile("rb"):
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if "id" in msg:
+                        with self.lock:
+                            cb = self.callbacks.pop(msg["id"], None)
+                        if cb:
+                            self.out.put(("reply", cb, msg))
+                    else:
+                        self.out.put(("event", msg))
+            except OSError:
+                pass
+            with self.lock:
+                self.sock = None
+                lost, self.callbacks = self.callbacks, {}
+            for cb in lost.values():
+                self.out.put(("reply", cb, {"ok": False, "error": "PiLink berhenti"}))
+            s.close()
+
+    def request(self, cmd, callback=None, **args):
+        with self.lock:
+            self.next_id += 1
+            rid = self.next_id
+            s = self.sock
+            if callback:
+                self.callbacks[rid] = callback
+        if s is None:
+            if callback:
+                self.out.put(("reply", callback, {"ok": False, "error": "PiLink tidak berjalan di Pi"}))
+            return
+        try:
+            s.sendall((json.dumps(dict(args, id=rid, cmd=cmd)) + "\n").encode())
+        except OSError as e:
+            with self.lock:
+                self.callbacks.pop(rid, None)
+            if callback:
+                self.out.put(("reply", callback, {"ok": False, "error": str(e)}))
+
+
+class SensorClient:
+    """Latest reading of each tablet sensor, from /run/pilink/sensors.sock."""
+
+    def __init__(self):
+        self.latest = {}
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.connect(os.path.join(RUN_DIR, "sensors.sock"))
+                for line in s.makefile("rb"):
+                    try:
+                        r = json.loads(line)
+                        self.latest[r.get("sensor", "?")] = r
+                    except ValueError:
+                        pass
+            except OSError:
+                pass
+            s.close()
+            time.sleep(2)
+
+
+class CameraPreview:
+    """Dithered 1-bit frames of the tablet camera (/dev/video42), as PPM bytes."""
+
+    def __init__(self):
+        self.frame = None
+        self.proc = None
+        self.running = False
+
+    def start(self):
+        if self.running:
+            return
+        self.running = True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self):
+        self.running = False
+        if self.proc:
+            self.proc.terminate()
+        self.frame = None
+
+    def _run(self):
+        vf = (f"fps=10,scale={CAM_W}:{CAM_H}:force_original_aspect_ratio=decrease,"
+              f"pad={CAM_W}:{CAM_H}:(ow-iw)/2:(oh-ih)/2,format=gray,format=monob,format=rgb24,"
+              "colorchannelmixer=gg=0.51:bb=0")
+        size = CAM_W * CAM_H * 3
+        while self.running:
+            try:
+                self.proc = subprocess.Popen(
+                    ["ffmpeg", "-loglevel", "error", "-f", "v4l2", "-i", CAMERA_DEV, "-vf", vf,
+                     "-f", "image2pipe", "-vcodec", "ppm", "-"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            except OSError:
+                return
+            out = self.proc.stdout
+            while self.running:
+                header = b""
+                while header.count(b"\n") < 3:
+                    ch = out.read(1)
+                    if not ch:
+                        break
+                    header += ch
+                body = out.read(size)
+                if len(body) < size:
+                    break
+                self.frame = header + body
+            self.proc.terminate()
+            self.proc.wait()
+            if self.running:
+                time.sleep(1)
+
+
+class MicMeter:
+    """Peak level of the Pi's default input (the tablet mic while PiLink's mic is on)."""
+
+    def __init__(self):
+        self.levels = []
+        self.proc = None
+
+    def start(self):
+        if self.proc:
+            return
+        try:
+            self.proc = subprocess.Popen(
+                ["parec", "--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=50"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        except OSError:
+            return
+        threading.Thread(target=self._run, args=(self.proc,), daemon=True).start()
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+            self.proc = None
+        self.levels = []
+
+    def _run(self, proc):
+        while proc is self.proc:
+            data = proc.stdout.read(1600)
+            if not data:
+                break
+            a = array.array("h")
+            a.frombytes(data[:len(data) // 2 * 2])
+            peak = max((abs(v) for v in a), default=0)
+            db = 20 * math.log10(max(peak, 1) / 32768)
+            self.levels = (self.levels + [db])[-120:]
+
+
+# -------------------------------------------------------------- screens ---
+
+FEATURES = {"audio": "Suara Pi", "mic": "Mikrofon", "sensors": "Sensor", "camera": "Kamera", "internet": "Internet"}
+
+
+class Screen:
+    title = ""
+    hints = ("Kembali", "", "")
+
+    def __init__(self, hub):
+        self.hub = hub
+
+    def enter(self):
+        pass
+
+    def leave(self):
+        pass
+
+    def key(self, k):
+        if k == "back":
+            self.hub.pop()
+
+    def event(self, msg):
+        pass
+
+    def draw(self, d):
+        pass
+
+    def click(self, x, y):
+        pass
+
+    def tick(self):
+        """Called 10 times a second; return True to redraw."""
+        return False
+
+
+class ListScreen(Screen):
+    """A scrolling list; rows are (text, right_text)."""
+    top_y = 22
+    row_h = 18
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.sel = 0
+        self.scroll = 0
+        self.empty = ""
+
+    def rows(self):
+        return []
+
+    def visible(self):
+        return (H - 20 - self.top_y) // self.row_h
+
+    def key(self, k):
+        n = len(self.rows())
+        if k == "up" and n:
+            self.sel = (self.sel - 1) % n
+        elif k == "down" and n:
+            self.sel = (self.sel + 1) % n
+        else:
+            return super().key(k)
+        self._follow()
+
+    def _follow(self):
+        vis = self.visible()
+        if self.sel < self.scroll:
+            self.scroll = self.sel
+        elif self.sel >= self.scroll + vis:
+            self.scroll = self.sel - vis + 1
+
+    def click(self, x, y):
+        i = self.scroll + (y - self.top_y) // self.row_h
+        if 0 <= y - self.top_y and i < len(self.rows()):
+            if i == self.sel:
+                self.key("ok")
+            else:
+                self.sel = i
+
+    def draw(self, d):
+        rows = self.rows()
+        if not rows:
+            d.para(8, self.top_y + 4, self.empty, W - 16)
+            return
+        self.sel = min(self.sel, len(rows) - 1)
+        self._follow()
+        vis = self.visible()
+        for i, (text, right) in enumerate(rows[self.scroll:self.scroll + vis]):
+            y = self.top_y + i * self.row_h
+            on = self.scroll + i == self.sel
+            if on:
+                d.rect(2, y, W - 12, y + self.row_h - 1, fill=True)
+            color = BG if on else FG
+            d.text(8, y + 1, d.clip(text, (W - 30) // 8 - len(right) - 1), color)
+            if right:
+                d.text(W - 14 - 8 * len(right), y + 1, right, color)
+        d.scrollbar(self.scroll, vis, len(rows), self.top_y)
+
+
+class MainMenu(Screen):
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.items = [
+            ("camera", "Kamera", CameraScreen), ("mic", "Mikrofon", MicScreen), ("gps", "GPS", GpsScreen),
+            ("cell", "Seluler", CellScreen), ("wifi", "WiFi", WifiScreen), ("bt", "Bluetooth", BtScreen),
+            ("nfc", "NFC", NfcScreen), ("ir", "Inframerah", IrScreen), ("sensor", "Sensor", SensorScreen),
+            ("globe", "Internet", InternetScreen), ("audio", "Suara Pi", AudioScreen),
+            ("gear", "Pengaturan", SettingsScreen), ("info", "Info Tablet", InfoScreen),
+        ]
+        self.sel = 0
+        self.scroll = 0
+
+    def key(self, k):
+        n = len(self.items)
+        if k == "up":
+            self.sel = (self.sel - 1) % n
+        elif k == "down":
+            self.sel = (self.sel + 1) % n
+        elif k in ("ok", "right"):
+            self.hub.push(self.items[self.sel][2](self.hub))
+        vis = (H - 22) // ROW
+        if self.sel < self.scroll:
+            self.scroll = self.sel
+        elif self.sel >= self.scroll + vis:
+            self.scroll = self.sel - vis + 1
+
+    def click(self, x, y):
+        i = self.scroll + (y - 20) // ROW
+        if y >= 20 and i < len(self.items):
+            self.sel = i
+            self.key("ok")
+
+    def draw(self, d):
+        d.status_bar()
+        vis = (H - 22) // ROW
+        for i, (icon, label, _) in enumerate(self.items[self.scroll:self.scroll + vis]):
+            y = 20 + i * ROW
+            on = self.scroll + i == self.sel
+            if on:
+                d.rect(2, y + 1, W - 12, y + ROW - 1, fill=True)
+            d.icon(icon, 8, y + 3, on)
+            d.text(32, y + 3, label, BG if on else FG)
+            on_state = self.hub.feature_for(label)
+            if on_state is not None:
+                d.text(W - 60, y + 3, "AKTIF" if on_state else "", BG if on else FG)
+        d.scrollbar(self.scroll, vis, len(self.items), 20)
+
+
+class FeatureScreen(Screen):
+    """Screen of one PiLink feature that OK switches on and off."""
+    feature = ""
+    icon = ""
+    about = ""
+
+    @property
+    def hints(self):
+        return ("Kembali", "Matikan" if self.hub.on.get(self.feature) else "Nyalakan", "")
+
+    def key(self, k):
+        if k == "ok":
+            self.hub.set_feature(self.feature, not self.hub.on.get(self.feature))
+        else:
+            super().key(k)
+
+    def draw(self, d):
+        on = self.hub.on.get(self.feature)
+        d.icon(self.icon, 16, 30, False, 3)
+        d.text(80, 34, FEATURES[self.feature] + ": " + ("AKTIF" if on else "MATI"), big=True)
+        d.para(80, 72, self.about, W - 90)
+
+
+class CameraScreen(FeatureScreen):
+    title = "Kamera"
+    feature = "camera"
+    icon = "camera"
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.preview = CameraPreview()
+        self.img = None
+
+    @property
+    def hints(self):
+        on = self.hub.on.get("camera")
+        return ("Kembali", "Matikan" if on else "Nyalakan", "Ganti" if on else "")
+
+    def leave(self):
+        self.preview.stop()
+
+    def key(self, k):
+        if k in ("right", "left") and self.hub.on.get("camera"):
+            self.hub.dev.request("camera_front", front=not self.hub.camera_front)
+        else:
+            super().key(k)
+
+    def tick(self):
+        if self.hub.on.get("camera"):
+            self.preview.start()
+        else:
+            self.preview.stop()
+        return True
+
+    def draw(self, d):
+        if not self.hub.on.get("camera"):
+            super().draw(d)
+            d.para(80, 110, "Kamera tablet juga jadi webcam \"Tablet Camera (PiLink)\" di "
+                   + CAMERA_DEV + " untuk aplikasi lain.", W - 90)
+            return
+        frame = self.preview.frame
+        d.rect(3, 21, 4 + CAM_W, 22 + CAM_H)
+        if frame:
+            try:
+                self.img = tk.PhotoImage(data=frame, format="PPM").zoom(d.k)
+                d.image(4, 22, self.img)
+            except tk.TclError:
+                pass
+        else:
+            d.text(100, 100, "menunggu gambar…")
+        x = CAM_W + 14
+        d.text(x, 26, "Kamera")
+        d.text(x, 44, "depan" if self.hub.camera_front else "belakang")
+        d.para(x, 72, "► ganti kamera", W - x - 4)
+        d.para(x, 110, "Webcam: " + CAMERA_DEV, W - x - 4)
+
+
+class MicScreen(FeatureScreen):
+    title = "Mikrofon"
+    feature = "mic"
+    icon = "mic"
+    about = "Mikrofon tablet menjadi input suara bawaan Pi selama aktif."
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.meter = MicMeter()
+
+    def leave(self):
+        self.meter.stop()
+
+    def tick(self):
+        if self.hub.on.get("mic"):
+            self.meter.start()
+        else:
+            self.meter.stop()
+        return True
+
+    def draw(self, d):
+        super().draw(d)
+        lv = self.meter.levels
+        if not self.hub.on.get("mic"):
+            return
+        db = lv[-1] if lv else -90
+        d.text(16, 116, "Level %5.1f dB" % db)
+        w = int(max(0, min(1, (db + 60) / 60)) * (W - 40))
+        d.rect(16, 132, W - 24, 146)
+        d.rect(18, 134, 18 + w, 144, fill=True)
+        # history: one column per reading
+        base = 210
+        for i, v in enumerate(lv[-(W - 40) // 3:]):
+            h = int(max(0, min(1, (v + 60) / 60)) * 50)
+            if h:
+                d.rect(16 + i * 3, base - h // 2, 17 + i * 3, base + h // 2, fill=True)
+
+
+class RequestScreen(ListScreen):
+    """A list filled from one request to the tablet; OK repeats it."""
+    cmd = ""
+    args = {}
+    refresh = 0       # seconds between automatic repeats, 0 = only on OK
+    hints = ("Kembali", "Perbarui", "")
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.data = None
+        self.error = None
+        self.busy = False
+        self.last = 0
+        self.empty = "Meminta data dari tablet…"
+
+    def enter(self):
+        self.ask()
+
+    def ask(self):
+        self.busy = True
+        self.last = time.time()
+        self.hub.dev.request(self.cmd, callback=self.reply, **self.args)
+
+    def reply(self, msg):
+        self.busy = False
+        if msg.get("ok"):
+            self.data, self.error = msg, None
+        else:
+            self.error = msg.get("error", "gagal")
+        self.hub.redraw()
+
+    def key(self, k):
+        if k == "ok":
+            self.ask()
+        else:
+            super().key(k)
+
+    def tick(self):
+        if self.refresh and not self.busy and time.time() - self.last > self.refresh:
+            self.ask()
+        return False
+
+    def draw(self, d):
+        if self.error:
+            d.para(8, 26, "! " + self.error, W - 16)
+            return
+        super().draw(d)
+
+
+def bars(level, n=4):
+    level = max(0, min(n, level))
+    return "▮" * level + "▯" * (n - level)
+
+
+def rssi_level(dbm):
+    return 4 if dbm >= -55 else 3 if dbm >= -67 else 2 if dbm >= -78 else 1 if dbm >= -90 else 0
+
+
+class WifiScreen(RequestScreen):
+    title = "WiFi"
+    cmd = "wifi"
+    args = {"scan": True}
+    hints = ("Kembali", "Pindai", "")
+
+    def rows(self):
+        if not self.data:
+            return []
+        out = []
+        cur = self.data.get("current")
+        if cur and cur.get("ssid"):
+            out.append(("Tersambung: " + cur["ssid"], "%d dBm" % cur.get("rssi", 0)))
+        if not self.data.get("enabled", True):
+            out.append(("WiFi tablet mati", ""))
+        for n in sorted(self.data.get("networks", []), key=lambda n: -n.get("rssi", -200)):
+            lock = "*" if n.get("secure") else " "
+            ch = n.get("freq", 0)
+            band = "5G" if ch > 4000 else "2G"
+            out.append((bars(rssi_level(n.get("rssi", -100))) + " " + lock + (n.get("ssid") or "(tersembunyi)"),
+                        "%d %s" % (n.get("rssi", 0), band)))
+        if len(out) == 0:
+            out.append(("Tidak ada jaringan terlihat", ""))
+        return out
+
+
+class CellScreen(RequestScreen):
+    title = "Seluler"
+    cmd = "cell"
+    refresh = 3
+
+    def rows(self):
+        m = self.data
+        if not m:
+            return []
+        out = [("Operator", m.get("operator") or "-"), ("Jaringan", m.get("network") or "-"),
+               ("SIM", m.get("sim") or "-"), ("Data seluler", m.get("data") or "-")]
+        if m.get("dbm") is not None:
+            out.append(("Sinyal " + bars(m.get("level", 0)), "%d dBm" % m["dbm"]))
+        for c in m.get("cells", []):
+            if not c.get("registered") and c.get("id") in (65535, 2147483647, None):
+                continue  # neighbour entries the modem reports without a real cell
+            mark = "* " if c.get("registered") else "  "
+            out.append((mark + c.get("type", "?") + " " + str(c.get("id", "")),
+                        "%s dBm" % c.get("dbm", "?")))
+        return out
+
+
+class BtScreen(ListScreen):
+    title = "Bluetooth"
+    hints = ("Kembali", "Pindai", "")
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.devices = {}
+        self.bonded = []
+        self.scanning = False
+        self.error = None
+        self.empty = "Memindai perangkat Bluetooth…"
+
+    def enter(self):
+        self.scan()
+
+    def scan(self):
+        self.devices = {}
+        self.scanning = True
+        self.error = None
+        self.hub.dev.request("bt_scan", callback=self.reply, seconds=10)
+
+    def reply(self, msg):
+        if not msg.get("ok"):
+            self.error = msg.get("error")
+            self.scanning = False
+        else:
+            self.bonded = msg.get("bonded", [])
+        self.hub.redraw()
+
+    def event(self, msg):
+        if msg.get("event") == "bt_device":
+            self.devices[msg.get("address")] = msg
+            self.hub.redraw()
+        elif msg.get("event") == "bt_done":
+            self.scanning = False
+            self.hub.redraw()
+
+    def key(self, k):
+        if k == "ok":
+            self.scan()
+        else:
+            super().key(k)
+
+    def rows(self):
+        out = [("Terpasang: " + (b.get("name") or b.get("address")), "") for b in self.bonded]
+        for d in sorted(self.devices.values(), key=lambda d: -d.get("rssi", -200)):
+            kind = "LE " if d.get("ble") else "BR "
+            out.append((kind + (d.get("name") or d.get("address", "?")), "%s dBm" % d.get("rssi", "?")))
+        if self.scanning:
+            out.append(("memindai…", ""))
+        return out
+
+    def draw(self, d):
+        if self.error:
+            d.para(8, 26, "! " + self.error, W - 16)
+        else:
+            super().draw(d)
+
+
+class GpsScreen(Screen):
+    title = "GPS"
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.fix = None
+        self.gnss = None
+        self.error = None
+
+    def enter(self):
+        self.hub.dev.request("gps", callback=self.reply, on=True)
+
+    def leave(self):
+        self.hub.dev.request("gps", on=False)
+
+    def reply(self, msg):
+        if not msg.get("ok"):
+            self.error = msg.get("error")
+            self.hub.redraw()
+
+    def event(self, msg):
+        if msg.get("event") == "location":
+            self.fix = msg
+        elif msg.get("event") == "gnss":
+            self.gnss = msg
+        else:
+            return
+        self.hub.redraw()
+
+    def tick(self):
+        return self.fix is not None
+
+    def draw(self, d):
+        if self.error:
+            d.para(8, 26, "! " + self.error, W - 16)
+            return
+        f = self.fix
+        g = self.gnss or {}
+        lines = []
+        if f:
+            age = time.time() - f.get("t", 0) / 1000
+            lines += [
+                "Lintang    %.6f" % f["lat"], "Bujur      %.6f" % f["lon"],
+                "Tinggi     %s" % ("%.0f m" % f["alt"] if f.get("alt") is not None else "-"),
+                "Akurasi    %s" % ("±%.0f m" % f["acc"] if f.get("acc") is not None else "-"),
+                "Kecepatan  %s" % ("%.1f km/j" % (f["speed"] * 3.6) if f.get("speed") is not None else "-"),
+                "Sumber     %s, %.0f s lalu" % (f.get("provider", "?"), max(0, age)),
+            ]
+        else:
+            lines.append("Mencari posisi… (di luar ruangan lebih cepat)")
+        lines.append("Satelit    %s dipakai / %s terlihat" % (g.get("used", "-"), g.get("visible", "-")))
+        for i, line in enumerate(lines):
+            d.text(8, 26 + i * 18, line)
+        # little compass rose with the bearing
+        cx, cy, r = W - 60, 80, 40
+        d.circle(cx, cy, r)
+        d.text(cx - 4, cy - r - 2, "U")
+        if f and f.get("bearing") is not None:
+            a = math.radians(f["bearing"])
+            d.line(cx, cy, cx + r * 0.8 * math.sin(a), cy - r * 0.8 * math.cos(a))
+
+
+class NfcScreen(Screen):
+    title = "NFC"
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.tags = []
+        self.error = None
+
+    def enter(self):
+        if self.hub.has.get("nfc"):
+            self.hub.dev.request("nfc", callback=self.reply, on=True)
+
+    def leave(self):
+        if self.hub.has.get("nfc"):
+            self.hub.dev.request("nfc", on=False)
+
+    def reply(self, msg):
+        if not msg.get("ok"):
+            self.error = msg.get("error")
+            self.hub.redraw()
+
+    def event(self, msg):
+        if msg.get("event") == "nfc_tag":
+            self.tags = ([msg] + self.tags)[:5]
+            self.hub.redraw()
+
+    def draw(self, d):
+        d.icon("nfc", 16, 30, False, 3)
+        if not self.hub.has.get("nfc"):
+            d.para(80, 34, "Tablet ini tidak punya NFC.", W - 90)
+            return
+        if self.error:
+            d.para(80, 34, "! " + self.error, W - 90)
+            return
+        if not self.tags:
+            d.para(80, 34, "Tempelkan kartu atau tag NFC ke bagian belakang tablet.", W - 90)
+            return
+        t = self.tags[0]
+        lines = ["UID  " + t.get("uid", "?"), "Tipe " + ", ".join(t.get("tech", []))]
+        for r in t.get("ndef", [])[:4]:
+            lines.append("NDEF " + r.get("text", ""))
+        y = 34
+        for line in lines:
+            y = d.para(80, y, line, W - 90)
+
+
+class IrScreen(ListScreen):
+    title = "Inframerah"
+
+    def __init__(self, hub):
+        super().__init__(hub)
+        self.file = None
+        self.signals = []
+        self.msg = None
+        self.empty = ("Belum ada file remote. Salin file .ir (format Flipper, misalnya dari IRDB "
+                      "komunitas) ke " + IR_DIR)
+
+    @property
+    def hints(self):
+        return ("Kembali", "Kirim" if self.file else "Buka", "")
+
+    def enter(self):
+        os.makedirs(IR_DIR, exist_ok=True)
+
+    def files(self):
+        return sorted(glob.glob(os.path.join(IR_DIR, "**", "*.ir"), recursive=True))
+
+    def rows(self):
+        if self.file:
+            return [(s["name"], s.get("protocol", s["type"])) for s in self.signals]
+        return [(os.path.relpath(f, IR_DIR)[:-3], "") for f in self.files()]
+
+    def key(self, k):
+        if k == "back" and self.file:
+            self.file, self.signals, self.sel, self.scroll, self.msg = None, [], 0, 0, None
+        elif k in ("ok", "right") and self.rows():
+            if self.file:
+                self.send(self.signals[self.sel])
+            else:
+                self.file = self.files()[self.sel]
+                try:
+                    self.signals = parse_ir_file(self.file)
+                except OSError as e:
+                    self.msg = str(e)
+                self.sel = self.scroll = 0
+        else:
+            super().key(k)
+
+    def send(self, sig):
+        try:
+            freq, pattern = encode_ir(sig)
+        except (ValueError, KeyError, IndexError) as e:
+            self.msg = "Tidak bisa: %s" % e
+            return
+        self.msg = "Mengirim %s…" % sig["name"]
+
+        def done(m):
+            self.msg = ("Terkirim: " + sig["name"]) if m.get("ok") else "! " + m.get("error", "gagal")
+            self.hub.redraw()
+        self.hub.dev.request("ir", callback=done, freq=freq, pattern=pattern)
+
+    def draw(self, d):
+        if not self.hub.has.get("ir"):
+            d.icon("ir", 16, 30, False, 3)
+            d.para(80, 34, "Tablet ini tidak punya pemancar inframerah. File remote di "
+                   + IR_DIR + " bisa dipakai dengan HP yang punya IR blaster.", W - 90)
+            return
+        super().draw(d)
+        if self.msg:
+            d.rect(0, H - 38, W, H - 20, fill=True, outline=False)
+            d.text(8, H - 37, d.clip(self.msg, W // 8 - 2), BG)
+
+
+class SensorScreen(Screen):
+    title = "Sensor"
+    hints = ("Kembali", "", "")
+
+    def enter(self):
+        if not self.hub.on.get("sensors"):
+            self.hub.set_feature("sensors", True)
+
+    def tick(self):
+        return True
+
+    def draw(self, d):
+        latest = self.hub.sensors.latest
+        if not latest:
+            d.para(8, 26, "Menunggu data sensor dari tablet…", W - 16)
+            return
+        acc = latest.get("accelerometer")
+        y = 26
+        for name in sorted(latest):
+            vals = latest[name].get("values", [])
+            txt = " ".join("%7.2f" % v for v in vals[:3] if v is not None)
+            d.text(8, y, d.clip("%-14s %s" % (name[:14], txt), 40))
+            y += 18
+            if y > H - 40:
+                break
+        if acc:  # bubble level from gravity on x/y
+            cx, cy, r = W - 70, 110, 55
+            d.circle(cx, cy, r)
+            d.circle(cx, cy, 4)
+            x, yv = acc["values"][0], acc["values"][1]
+            bx = cx - max(-1, min(1, x / 9.81)) * (r - 8)
+            by = cy + max(-1, min(1, yv / 9.81)) * (r - 8)
+            d.disc(bx, by, 7)
+
+
+class InternetScreen(FeatureScreen):
+    title = "Internet"
+    feature = "internet"
+    icon = "globe"
+    about = ("Pi memakai internet tablet (4G atau WiFi tablet) lewat kabel USB. "
+             "Jaringan lokal Pi tetap lewat jalurnya sendiri.")
+
+
+class AudioScreen(FeatureScreen):
+    title = "Suara Pi"
+    feature = "audio"
+    icon = "audio"
+    about = "Suara dari Pi diputar di speaker tablet."
+
+
+class SettingsScreen(ListScreen):
+    title = "Pengaturan"
+    hints = ("Kembali", "Ubah", "")
+
+    def items(self):
+        on = self.hub.on
+        out = [(k, label, on.get(k)) for k, label in FEATURES.items()]
+        out.append(("front", "Kamera depan", self.hub.camera_front))
+        out.append(("autostart", "Buka hub saat tersambung", not os.path.exists(NO_AUTOSTART)))
+        return out
+
+    def rows(self):
+        return [(label, "[x]" if val else "[ ]") for _, label, val in self.items()]
+
+    def key(self, k):
+        if k == "ok":
+            key, _, val = self.items()[self.sel]
+            if key == "front":
+                self.hub.dev.request("camera_front", front=not val)
+            elif key == "autostart":
+                if val:
+                    os.makedirs(os.path.dirname(NO_AUTOSTART), exist_ok=True)
+                    open(NO_AUTOSTART, "w").close()
+                else:
+                    os.remove(NO_AUTOSTART)
+            else:
+                self.hub.set_feature(key, not val)
+        else:
+            super().key(k)
+
+
+class InfoScreen(ListScreen):
+    title = "Info Tablet"
+
+    def rows(self):
+        i = self.hub.info
+        if not i:
+            return [("Tablet belum tersambung", "")]
+        has = i.get("has", {})
+        out = [("Model", "%s %s" % (i.get("maker", ""), i.get("model", ""))),
+               ("Android", str(i.get("android", "?"))),
+               ("Baterai", "%s%%%s" % (i.get("battery", "?"), " (mengisi)" if i.get("charging") else "")),
+               ("Sambungan", {"usb": "kabel USB", "net": "jaringan"}.get(i.get("link"), "?"))]
+        names = {"gps": "GPS", "cell": "Seluler", "wifi": "WiFi", "bt": "Bluetooth", "nfc": "NFC",
+                 "ir": "Inframerah", "camera": "Kamera"}
+        for k, label in names.items():
+            out.append((label, "ada" if has.get(k) else "tidak ada"))
+        for s in i.get("sensors", []):
+            out.append(("  " + s, ""))
+        return out
+
+
+# ----------------------------------------------------------------- drawing ---
+
+class Draw:
+    """Draws in LCD dots (each k x k screen pixels) on the canvas."""
+
+    def __init__(self, hub, canvas, x0, y0, k):
+        self.hub, self.c, self.x0, self.y0, self.k = hub, canvas, x0, y0, k
+        self.font = tkfont.Font(family="Unifont", size=-16 * k)  # one font pixel = one dot
+        self.big = tkfont.Font(family="Unifont", size=-32 * k)
+        self.icons = {}
+
+    def p(self, x, y):
+        return self.x0 + x * self.k, self.y0 + y * self.k
+
+    def text(self, x, y, s, color=FG, big=False):
+        self.c.create_text(*self.p(x, y), text=s, anchor="nw", fill=color,
+                           font=self.big if big else self.font, tags="lcd")
+
+    def clip(self, s, n):
+        return s if len(s) <= n else s[:max(0, n - 1)] + "…"
+
+    def para(self, x, y, s, width, color=FG):
+        """Word-wrapped text; returns the y below it."""
+        per = max(1, width // 8)
+        line = ""
+        for word in s.split():
+            if line and len(line) + 1 + len(word) > per:
+                self.text(x, y, line, color)
+                y += 17
+                line = word
+            else:
+                line = (line + " " + word).strip()
+        if line:
+            self.text(x, y, line, color)
+            y += 17
+        return y
+
+    def rect(self, x1, y1, x2, y2, fill=False, outline=True):
+        self.c.create_rectangle(*self.p(x1, y1), *self.p(x2, y2), fill=FG if fill else "",
+                                outline=FG if outline else "", width=self.k, tags="lcd")
+
+    def line(self, x1, y1, x2, y2):
+        self.c.create_line(*self.p(x1, y1), *self.p(x2, y2), fill=FG, width=self.k, tags="lcd")
+
+    def circle(self, cx, cy, r):
+        self.c.create_oval(*self.p(cx - r, cy - r), *self.p(cx + r, cy + r), outline=FG, width=self.k, tags="lcd")
+
+    def disc(self, cx, cy, r):
+        self.c.create_oval(*self.p(cx - r, cy - r), *self.p(cx + r, cy + r), fill=FG, outline=FG, tags="lcd")
+
+    def icon(self, name, x, y, inverted=False, zoom=1):
+        key = (name, inverted, zoom)
+        if key not in self.icons:
+            self.icons[key] = make_icon(name, BG if inverted else FG, self.k * zoom)
+        self.c.create_image(*self.p(x, y), image=self.icons[key], anchor="nw", tags="lcd")
+
+    def image(self, x, y, img):
+        self.c.create_image(*self.p(x, y), image=img, anchor="nw", tags="lcd")
+
+    def scrollbar(self, first, vis, total, top):
+        if total <= vis:
+            return
+        x = W - 6
+        self.line(x, top + 2, x, H - 22)
+        h = max(6, (H - 24 - top) * vis // total)
+        y = top + 2 + (H - 26 - top - h) * first // max(1, total - vis)
+        self.rect(x - 2, y, x + 2, y + h, fill=True)
+
+    def status_bar(self):
+        hub = self.hub
+        self.text(4, 1, "PiLink")
+        if not hub.daemon:
+            right = "PiLink mati"
+        elif not hub.connected:
+            right = "tablet belum tersambung"
+        else:
+            i = hub.info or {}
+            right = "%s  %s%%%s" % ({"usb": "USB", "net": "NET"}.get(i.get("link"), ""),
+                                    i.get("battery", "?"), "+" if i.get("charging") else "")
+        self.text(W - 4 - 8 * len(right), 1, right)
+        self.line(0, 18, W, 18)
+
+    def title_bar(self, title):
+        w = 8 * len(title)
+        x = (W - w) // 2
+        self.text(x, 1, title)
+        self.line(4, 9, x - 6, 9)
+        self.line(x + w + 6, 9, W - 4, 9)
+
+    def hint_bar(self, hints):
+        left, mid, right = hints
+        y = H - 18
+        self.line(0, y - 2, W, y - 2)
+        if left:
+            self.text(4, y, "◄ " + left)
+        if mid:
+            t = "● " + mid
+            self.text((W - 8 * len(t)) // 2, y, t)
+        if right:
+            t = right + " ►"
+            self.text(W - 4 - 8 * len(t), y, t)
+
+
+# --------------------------------------------------------------------- hub ---
+
+class Hub:
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title("PiLink Hub")
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        self.k = 3 if sw >= 1900 and sh >= 1000 else 2
+        k = self.k
+        pad = 12 * k
+        self.lcd_x, self.lcd_y = pad, pad
+        pad_w = 110 * k
+        cw, ch = W * k + 2 * pad + pad_w, H * k + 2 * pad
+        self.canvas = tk.Canvas(self.root, width=cw, height=ch, bg=SHELL, highlightthickness=0)
+        self.canvas.pack()
+        self.root.resizable(False, False)
+        self.draw = Draw(self, self.canvas, self.lcd_x, self.lcd_y, k)
+        self._shell(cw, ch, pad)
+
+        self.events = queue.Queue()
+        self.dev = DeviceClient(self.events)
+        self.sensors = SensorClient()
+        self.daemon = False
+        self.connected = False
+        self.info = None
+        self.on = {}
+        self.has = {}
+        self.camera_front = False
+        self.stack = [MainMenu(self)]
+        self.dirty = True
+
+        for keysym, k_ in (("Up", "up"), ("Down", "down"), ("Left", "left"), ("Right", "right"),
+                           ("Return", "ok"), ("KP_Enter", "ok"), ("space", "ok"), ("Escape", "back"),
+                           ("BackSpace", "back")):
+            self.root.bind("<%s>" % keysym, lambda e, k_=k_: self.key(k_))
+        self.root.bind("<MouseWheel>", lambda e: self.key("up" if e.delta > 0 else "down"))
+        self.root.bind("<Button-4>", lambda e: self.key("up"))
+        self.root.bind("<Button-5>", lambda e: self.key("down"))
+        self.canvas.bind("<Button-1>", self._click)
+        self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.root.after(50, self._pump)
+        self.root.after(100, self._tick)
+
+    def _shell(self, cw, ch, pad):
+        """Device body: the LCD on the left, a round d-pad and a back button on the right."""
+        c, k = self.canvas, self.k
+        x1, y1 = self.lcd_x - 4 * k, self.lcd_y - 4 * k
+        x2, y2 = self.lcd_x + W * k + 4 * k, self.lcd_y + H * k + 4 * k
+        c.create_rectangle(x1, y1, x2, y2, fill=SHELL_EDGE, outline="")
+        c.create_rectangle(self.lcd_x, self.lcd_y, self.lcd_x + W * k, self.lcd_y + H * k, fill=BG, outline="")
+        cx = x2 + (cw - x2) // 2
+        cy = ch // 2 - 14 * k
+        r = 44 * k
+        self.pad_c = (cx, cy, r)
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=SHELL_EDGE, outline=BG, width=k)
+        c.create_oval(cx - r // 3, cy - r // 3, cx + r // 3, cy + r // 3, fill=BG, outline="")
+        font = tkfont.Font(family="Unifont", size=-16 * k)
+        for dx, dy, s in ((0, -1, "▲"), (0, 1, "▼"), (-1, 0, "◄"), (1, 0, "►")):
+            c.create_text(cx + dx * r * 2 // 3, cy + dy * r * 2 // 3, text=s, fill=BG, font=font)
+        c.create_text(cx, cy, text="OK", fill=FG, font=font)
+        by = cy + r + 26 * k
+        br = 13 * k
+        self.back_c = (cx + r // 2, by, br)
+        c.create_oval(cx + r // 2 - br, by - br, cx + r // 2 + br, by + br, fill=SHELL_EDGE, outline=BG, width=k)
+        c.create_text(cx + r // 2, by, text="↩", fill=BG, font=font)
+
+    def _click(self, e):
+        cx, cy, r = self.pad_c
+        dx, dy = e.x - cx, e.y - cy
+        if dx * dx + dy * dy <= r * r:
+            if dx * dx + dy * dy <= (r // 3) ** 2:
+                self.key("ok")
+            elif abs(dx) > abs(dy):
+                self.key("right" if dx > 0 else "left")
+            else:
+                self.key("down" if dy > 0 else "up")
+            return
+        bx, by, br = self.back_c
+        if (e.x - bx) ** 2 + (e.y - by) ** 2 <= br * br:
+            self.key("back")
+            return
+        x = (e.x - self.lcd_x) // self.k
+        y = (e.y - self.lcd_y) // self.k
+        if not (0 <= x < W and 0 <= y < H):
+            return
+        scr = self.stack[-1]
+        if y >= H - 20 and scr is not self.stack[0]:
+            hints = scr.hints
+            if x < W // 3:
+                self.key("back")
+            elif x < 2 * W // 3:
+                self.key("ok") if hints[1] else None
+            elif hints[2]:
+                self.key("right")
+            return
+        scr.click(x, y)
+        self.redraw()
+
+    def key(self, k):
+        self.stack[-1].key(k)
+        self.redraw()
+
+    def push(self, screen):
+        self.stack.append(screen)
+        screen.enter()
+        self.redraw()
+
+    def pop(self):
+        if len(self.stack) > 1:
+            self.stack.pop().leave()
+        self.redraw()
+
+    def redraw(self):
+        self.dirty = True
+
+    def feature_for(self, label):
+        for key, name in FEATURES.items():
+            if name == label:
+                return bool(self.on.get(key))
+        return None
+
+    def set_feature(self, name, on):
+        def done(m):
+            if not m.get("ok"):
+                self.toast = m.get("error")
+        self.dev.request("feature", callback=done, name=name, on=on)
+
+    info_t = 0
+
+    def refresh_info(self):
+        self.info_t = time.time()
+
+        def got(m):
+            if m.get("ok"):
+                self.info = m
+                self.on = dict(m.get("on", {}))
+                self.has = dict(m.get("has", {}))
+                self.camera_front = bool(m.get("camera_front"))
+                self.redraw()
+        self.dev.request("info", callback=got)
+
+    def _pump(self):
+        try:
+            while True:
+                item = self.events.get_nowait()
+                if item[0] == "reply":
+                    item[1](item[2])
+                    continue
+                msg = item[1]
+                ev = msg.get("event")
+                if ev == "daemon":
+                    self.daemon = msg["running"]
+                elif ev == "connected":
+                    self.connected = True
+                    self.refresh_info()
+                elif ev == "disconnected":
+                    self.connected = False
+                    self.info = None
+                    self.on = {}
+                elif ev == "feature":
+                    self.on[msg["name"]] = bool(msg.get("on"))
+                    if msg.get("error"):
+                        self.toast = "%s: %s" % (FEATURES.get(msg["name"], msg["name"]), msg["error"])
+                elif ev == "camera_front":
+                    self.camera_front = bool(msg.get("front"))
+                elif ev == "battery" and self.info:
+                    self.info.update(battery=msg.get("level"), charging=msg.get("charging"))
+                for s in self.stack:
+                    s.event(msg)
+                self.redraw()
+        except queue.Empty:
+            pass
+        self.root.after(50, self._pump)
+
+    toast = None
+    toast_until = 0
+
+    def _tick(self):
+        if self.stack[-1].tick():
+            self.dirty = True
+        if self.connected and time.time() - self.info_t > 30:
+            self.refresh_info()
+        if self.dirty:
+            self.dirty = False
+            self._render()
+        self.root.after(100, self._tick)
+
+    def _render(self):
+        c = self.canvas
+        c.delete("lcd")
+        d = self.draw
+        scr = self.stack[-1]
+        if scr is self.stack[0]:
+            scr.draw(d)
+        else:
+            d.title_bar(scr.title)
+            if not self.connected and not isinstance(scr, (SettingsScreen, IrScreen)):
+                d.para(8, 30, "Tablet belum tersambung. Buka aplikasi PiLink di tablet dan colok kabel USB "
+                       "(atau sambung lewat jaringan).", W - 16)
+            else:
+                scr.draw(d)
+            d.hint_bar(scr.hints)
+        if self.toast:
+            if not self.toast_until:
+                self.toast_until = time.time() + 4
+            if time.time() < self.toast_until:
+                d.rect(10, H // 2 - 22, W - 10, H // 2 + 22, fill=True)
+                d.para(18, H // 2 - 16, self.toast, W - 36, BG)
+                self.dirty = True
+            else:
+                self.toast, self.toast_until = None, 0
+
+    def quit(self):
+        for s in self.stack:
+            s.leave()
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+def main():
+    if "--help" in sys.argv:
+        print(__doc__)
+        return
+    # One hub per desktop: a second start just exits.
+    lock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        lock.bind("\0pilink-hub-%d" % os.getuid())
+    except OSError:
+        return
+    Hub().run()
+
+
+if __name__ == "__main__":
+    main()

@@ -55,6 +55,7 @@ import io.flutter.plugin.common.MethodChannel;
 public class MainActivity extends FlutterActivity {
     private static final String ACTION_PERMISSION = "com.pilink.pilink.USB_PERMISSION";
     private static final int REQ_PERMISSION = 1, REQ_VOICE = 2;
+    static final int REQ_DEVICE = 3;
     private static final int MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4, MOD_SUPER = 8;
     private static final String[] FEATURES = {"audio", "mic", "sensors", "camera", "internet"};
     private static final String IDLE = "Colok kabel USB ke Raspberry Pi yang sudah terpasang PiLink,\n"
@@ -77,6 +78,7 @@ public class MainActivity extends FlutterActivity {
     private SensorStreamer sensors;
     private CameraStreamer camera;
     private InternetRelay internet;
+    private volatile DeviceService device;
     private MethodChannel.Result pendingVoice;
     private String pendingPermission; // feature waiting for a runtime permission
     // Set once Flutter asked for "init": messages sent to it before that are lost, so no session starts earlier.
@@ -197,8 +199,7 @@ public class MainActivity extends FlutterActivity {
                 break;
             case "cameraFront": {
                 Boolean front = call.argument("front");
-                prefs.edit().putBoolean("camera_front", front != null && front).apply();
-                if (camera != null) setFeature("camera", true);
+                setCameraFront(front != null && front);
                 result.success(null);
                 break;
             }
@@ -262,6 +263,8 @@ public class MainActivity extends FlutterActivity {
     }
 
     private void featureState(String name, boolean on, String error) {
+        DeviceService d = device;
+        if (d != null) d.event("feature", "name", name, "on", on, "error", error);
         Map<String, Object> m = new HashMap<>();
         m.put("name", name);
         m.put("on", on);
@@ -275,7 +278,36 @@ public class MainActivity extends FlutterActivity {
         return prefs.getBoolean(name, name.equals("audio"));
     }
 
-    private void setFeature(String name, boolean on) {
+    /** Also called by the Pi through the device channel. */
+    void setCameraFront(boolean front) {
+        prefs.edit().putBoolean("camera_front", front).apply();
+        if (camera != null) setFeature("camera", true);
+        main.post(() -> { if (channel != null) channel.invokeMethod("cameraFront", front); });
+        DeviceService d = device;
+        if (d != null) d.event("camera_front", "front", front);
+    }
+
+    boolean cameraFront() {
+        return prefs.getBoolean("camera_front", false);
+    }
+
+    /** Which features are running now. */
+    Map<String, Boolean> featureStates() {
+        Map<String, Boolean> m = new HashMap<>();
+        m.put("audio", audio != null);
+        m.put("mic", mic != null);
+        m.put("sensors", sensors != null);
+        m.put("camera", camera != null);
+        m.put("internet", internet != null);
+        return m;
+    }
+
+    String linkMode() {
+        return overNetwork ? "net" : "usb";
+    }
+
+    /** Must run on the UI thread (it may ask for a permission). */
+    void setFeature(String name, boolean on) {
         String perm = name.equals("mic") ? Manifest.permission.RECORD_AUDIO
                 : name.equals("camera") ? Manifest.permission.CAMERA : null;
         if (on && perm != null && checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
@@ -496,6 +528,9 @@ public class MainActivity extends FlutterActivity {
                     if (err != null) featureState(f, false, err);
                 }
             });
+            DeviceService dev = new DeviceService(this, l);
+            dev.start();
+            device = dev;
             status(null);
             connected(pin != null ? "net" : "usb");
             client.run(renderer);
@@ -527,6 +562,7 @@ public class MainActivity extends FlutterActivity {
         if (sensors != null) { sensors.stop(null); sensors = null; }
         if (camera != null) { camera.stop(null); camera = null; }
         if (internet != null) { internet.stop(); internet = null; }
+        if (device != null) { device.stop(false); device = null; }
         rfb = null;
         link = null;
         if (pfd != null) {
