@@ -230,6 +230,7 @@ class ProcessInService:
         self.closed = closed
         self.closing = False
         threading.Thread(target=self._pump, daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
 
     def _pump(self):
         try:
@@ -241,13 +242,14 @@ class ProcessInService:
                 self.proc.stdin.flush()
         except (OSError, ValueError):  # ValueError: stdin closed by close()
             pass
+
+    def _watch(self):
+        """Tells the app at once when the process dies by itself, instead of at the next write."""
+        rc = self.proc.wait()
         if self.closing:
             return
-        try:
-            rc = self.proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            return
         err = (self.proc.stderr.read() or b"").decode(errors="replace").strip()
+        log.info("process stopped: %s", err[-300:] or "exit %d" % rc)
         self.closed(err[-300:] or "camera process stopped (exit %d)" % rc)
 
     def write(self, data):
@@ -268,12 +270,20 @@ class ProcessInService:
             except OSError:
                 pass
             self.proc.terminate()
+            # Wait until it has let go of the device: the app reopens the camera right away when
+            # switching between front and back, and a second ffmpeg cannot open a busy device.
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
 
 
 def camera_command(rotation, device=CAMERA_DEV):
     filters = {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(rotation, "")
+    # No stream probing: by default ffmpeg reads ~5 s of video before the first frame comes out.
     return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
-            "-f", "h264", "-i", "pipe:0", "-vf", filters + "format=yuv420p", "-f", "v4l2", device]
+            "-probesize", "32768", "-analyzeduration", "0", "-f", "h264", "-i", "pipe:0", "-vf", filters + "format=yuv420p", "-f", "v4l2", device]
 
 
 def camera_service(send, closed, arg):

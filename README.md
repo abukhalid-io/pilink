@@ -17,7 +17,7 @@ Tablet (USB-C) ── kabel ── Raspberry Pi (port USB-A)
 
 Pi memakai adaptornya sendiri (5V 5A). Tablet tidak bisa memberi daya ke Pi 5.
 
-> **Status:** sudah diuji di Raspberry Pi 5 asli (Pi OS Bookworm, labwc, tanpa monitor) dengan Galaxy Tab A lewat kabel USB: desktop, suara, dan internet tablet berjalan. Mikrofon, sensor, dan kamera belum diuji di perangkat asli. Laporan berhasil/gagal sangat membantu (buka *Issue* dan sertakan `journalctl -u pilink -n 200`).
+> **Status:** sudah diuji di Raspberry Pi 5 asli (Pi OS Bookworm, labwc, tanpa monitor) dengan Galaxy Tab A lewat kabel USB: desktop, suara, dan internet tablet berjalan. Mikrofon dan kamera juga sudah diuji; sensor belum. Laporan berhasil/gagal sangat membantu (buka *Issue* dan sertakan `journalctl -u pilink -n 200`).
 
 ## Pasang di Raspberry Pi (Linux)
 

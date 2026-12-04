@@ -45,3 +45,9 @@
 - The USB session starts only after Flutter's init, because the "connected" status was being overwritten by the idle message. USB polling went from 1 s to 0.25 s.
 - Measured on the real Pi and tablet: a full 1920×1129 frame takes about 70 ms waiting plus about 35–110 ms reading and decoding. After pilinkd restarts, the app is reconnected in about 1.4 s. Verified: fresh start, pilinkd restart and deb upgrade while connected, and reopening the app with internet on (it comes back on).
 
+## v0.6.1 (2026-12-04): mic and camera tested on the real Pi + tablet
+- Mic: a 1 kHz tone from the Pi played on the tablet speaker and came back through the tablet mic into `pilink_mic`, in real time. The default input is restored when the mic is turned off.
+- Camera fix 1: ffmpeg on the Pi probed about 5 s of H.264 before its first frame. It now runs with `-probesize 32768 -analyzeduration 0`, so the first frame shows after about 1.8 s instead of over 6 s.
+- Camera fix 2: switching front and back turned the camera off. The new camera was opened before the old one was closed, and this Samsung cannot open both at once. The app now waits for the old camera to be released, and the Pi waits for the old ffmpeg to exit, so it is no longer busy on /dev/video42. The Pi reports at once when ffmpeg dies by itself.
+- Verified: camera on, then front to back to front, each in about 1.8 s; frame rate about 28.6 fps at 1280×720. The back camera frame was nearly black (lens covered); the front was at normal brightness.
+

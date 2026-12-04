@@ -338,7 +338,11 @@ public class MainActivity extends FlutterActivity {
                     }
                     break;
                 case "camera":
-                    if (camera != null) { camera.stop(l); camera = null; }
+                    if (camera != null) {
+                        camera.stop(l);
+                        if (on) camera.awaitReleased();
+                        camera = null;
+                    }
                     if (on && l != null) {
                         CameraStreamer c = new CameraStreamer(this, prefs.getBoolean("camera_front", false), ended);
                         c.start(l, displayDegrees());

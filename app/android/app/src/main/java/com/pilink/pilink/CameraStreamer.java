@@ -40,6 +40,7 @@ final class CameraStreamer implements Link.Channel {
     private CameraCaptureSession session;
     private MediaCodec codec;
     private Surface input;
+    private final java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
 
     CameraStreamer(Context ctx, boolean front, AudioPlayer.Ended ended) {
         this.ctx = ctx;
@@ -202,11 +203,25 @@ final class CameraStreamer implements Link.Channel {
         }
         if (input != null) { input.release(); input = null; }
         thread.quitSafely();
+        released.countDown();
     }
 
     void stop(Link link) {
         running = false;
         if (link != null) link.close(Link.CH_CAMERA);
+    }
+
+    /**
+     * Waits until the camera is really closed. This tablet cannot open the front and back camera
+     * at once, so switching must wait for the old one.
+     */
+    void awaitReleased() {
+        if (handler == null) return; // never started
+        try {
+            released.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override public void onData(byte[] b, int off, int len) {}
