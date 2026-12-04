@@ -28,6 +28,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+import urllib.error
+import urllib.request
 
 RUN_DIR = os.environ.get("PILINK_RUN_DIR", "/run/pilink")
 WEB_DIR = os.environ.get("PILINK_HUB_WEB", "/usr/share/pilink/hub")
@@ -40,6 +42,8 @@ CAM_W, CAM_H = 192, 108
 GPIO_PINS = list(range(2, 28))      # usable BCM pins on the 40-pin header
 W1_DIR = "/sys/bus/w1/devices"       # needs dtoverlay=w1-gpio in /boot/firmware/config.txt
 UART_DEV = "/dev/serial0"            # needs enable_uart=1 in /boot/firmware/config.txt
+AI_CONF = os.path.expanduser("~/.config/pilink/ai.json")
+AI_KEY = os.path.expanduser("~/.config/pilink/ai.key")  # chmod 600, never sent back to the page
 
 try:
     import lgpio                      # ships as python3-lgpio on Raspberry Pi OS (Pi 5's gpiochip driver)
@@ -486,6 +490,66 @@ def onewire_list():
     return {"ok": True, "devices": devices}
 
 
+class Ai:
+    """A chat connection to an OpenAI-compatible /chat/completions endpoint (OpenAI, a local
+    server like Ollama/LM Studio, OpenRouter, etc.) that the user points at their own choice."""
+
+    def __init__(self):
+        self.conf = {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"}
+        try:
+            with open(AI_CONF, encoding="utf-8") as f:
+                self.conf.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+        self.history = []  # [{"role": "user"|"assistant", "content": str}]
+
+    def has_key(self):
+        return os.path.exists(AI_KEY)
+
+    def key(self):
+        try:
+            with open(AI_KEY, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def status(self):
+        return {"ok": True, "base_url": self.conf["base_url"], "model": self.conf["model"], "has_key": self.has_key()}
+
+    def set_conf(self, base_url=None, model=None, api_key=None):
+        if base_url is not None:
+            self.conf["base_url"] = base_url
+        if model is not None:
+            self.conf["model"] = model
+        os.makedirs(os.path.dirname(AI_CONF), exist_ok=True)
+        with open(AI_CONF, "w", encoding="utf-8") as f:
+            json.dump(self.conf, f)
+        if api_key is not None and api_key != "":
+            with open(AI_KEY, "w", encoding="utf-8") as f:
+                f.write(api_key.strip())
+            os.chmod(AI_KEY, 0o600)
+        return self.status()
+
+    def chat(self, message):
+        if not self.has_key():
+            return {"ok": False, "error": "Isi API key dulu di Pengaturan AI"}
+        self.history = (self.history + [{"role": "user", "content": message}])[-20:]
+        body = json.dumps({"model": self.conf["model"], "messages": self.history}).encode()
+        req = urllib.request.Request(
+            self.conf["base_url"].rstrip("/") + "/chat/completions", data=body, method="POST",
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.key()})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read())
+            reply = data["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "error": "HTTP %d: %s" % (e.code, e.read().decode("utf-8", "replace")[:200])}
+        except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError) as e:
+            return {"ok": False, "error": str(e)}
+        self.history.append({"role": "assistant", "content": reply})
+        return {"ok": True, "reply": reply, "history": self.history}
+
+
 def archive_path(rel):
     base = os.path.realpath(ARCHIVE_DIR)
     path = os.path.realpath(os.path.join(base, rel))
@@ -520,6 +584,7 @@ class Hub:
         self.mic = MicMeter()
         self.uart = Uart()
         self.gpio = Gpio()
+        self.ai = Ai()
 
     def ir_files(self):
         os.makedirs(IR_DIR, exist_ok=True)
@@ -584,6 +649,17 @@ class Hub:
                 return {"ok": True}
             self.uart.want()
             return {"ok": True, "lines": self.uart.lines[-40:], "baud": self.uart.baud}
+        if path == "/api/ai":
+            if body:
+                return self.ai.set_conf(body.get("base_url"), body.get("model"), body.get("api_key"))
+            return self.ai.status()
+        if path == "/api/ai_chat":
+            if body.get("clear"):
+                self.ai.history = []
+                return {"ok": True, "history": []}
+            if "message" in body:
+                return self.ai.chat(body["message"])
+            return {"ok": True, "history": self.ai.history}
         if path == "/api/archive":
             if body.get("delete"):
                 try:

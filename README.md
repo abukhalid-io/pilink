@@ -152,10 +152,13 @@ Kalau menu utama didiamkan 8 detik, lumba-lumba Flipper Zero muncul (membaca buk
 | Music Player | beberapa nada bawaan (skala, fanfare, nada sambung/putus) |
 | Jam | jam digital + tanggal |
 | Snake | game Snake klasik dengan d-pad |
+| AI | obrolan dengan asisten AI (lumba-lumba + layar laptop), dan pengaturan koneksinya |
 | Pengaturan | semua fitur di atas, buka hub otomatis, suara hub |
 | Info Tablet | model, Android, baterai, hardware yang ada |
 
-Menu GPIO, UART, 1-Wire, Archive, Music Player, Jam, dan Snake berjalan langsung di Pi (tidak perlu tablet tersambung). GPIO dan PWM lewat `python3-lgpio`; UART lewat `python3-serial`. 1-Wire dan UART perlu diaktifkan sendiri di `/boot/firmware/config.txt` (`dtoverlay=w1-gpio` dan `enable_uart=1`) lalu reboot — hub menampilkan pesan kalau belum aktif. I2C bisa dipindai dari channel `device.sock` yang sama (`dtparam=i2c_arm=on` untuk mengaktifkan).
+Menu GPIO, UART, 1-Wire, Archive, Music Player, Jam, Snake dan AI berjalan langsung di Pi (tidak perlu tablet tersambung). GPIO dan PWM lewat `python3-lgpio`; UART lewat `python3-serial`. 1-Wire dan UART perlu diaktifkan sendiri di `/boot/firmware/config.txt` (`dtoverlay=w1-gpio` dan `enable_uart=1`) lalu reboot — hub menampilkan pesan kalau belum aktif. I2C bisa dipindai dari channel `device.sock` yang sama (`dtparam=i2c_arm=on` untuk mengaktifkan).
+
+**AI:** di menu *Pengaturan AI*, isi Base URL (titik akhir gaya OpenAI `/chat/completions`, misalnya API OpenAI asli, server lokal seperti Ollama/LM Studio, atau OpenRouter), Model, dan API Key. Kunci disimpan di `~/.config/pilink/ai.key` (mode file 600, cuma bisa dibaca pemilik) dan tidak pernah dikirim balik ke halaman hub. Obrolan dikirim apa adanya ke Base URL yang diisi — pakai layanan yang dipercaya.
 
 Fitur yang tidak ada di tablet ditampilkan "tidak ada". Izin lokasi, telepon, dan Bluetooth diminta di tablet saat pertama dipakai.
 

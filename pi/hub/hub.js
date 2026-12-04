@@ -115,6 +115,8 @@ const ICONS = {
   clock: ['...####...', '.#......#.', '#...#....#', '#...#....#', '#...##...#', '#........#', '.#......#.', '...####...', '..........', '..........'],
   snake: ['..........', '.####.....', '.#........', '.#.####...', '.....#....', '.....#.###', '..........', '..........', '..........', '..........'],
   uart: ['..........', '..#.......', '...#......', '....#.....', '...#......', '..#.......', '..........', '....###...', '..........', '..........'],
+  ai: ['..........', '.##....##.', '.#.######.', '#..######.', '#..#.##.#.', '#..#.##.#.', '#..######.', '.#.######.', '.##....##.', '..........'],
+  chat: ['..........', '.######...', '#......#..', '#.#.#..#..', '#......#..', '.######...', '...##.....', '..#.......', '..........', '..........'],
 };
 
 function icon(name, x, y) {
@@ -129,6 +131,7 @@ const S = {
   daemon: false, connected: false, info: null, infoAt: 0, sensors: {}, mic: [], autostart: true, time: '--:--',
   seq: 0, started: false, loc: null, gnss: null, gpsOn: false, cell: null, wifi: null, bt: {}, bonded: [],
   btScanning: false, nfc: null, irFiles: null, irDir: '', irSignals: null, uart: [], uartBaud: 9600,
+  ai: null, aiChat: [],
 };
 let stack = [], toast = null, busy = null, camImg = null, dirty = true;
 let lastInput = performance.now();
@@ -666,11 +669,19 @@ function sendUart(text) {
   api('/api/uart', { send: text }).catch(e => say('Hub: ' + e.message));
 }
 
-function showUartInput() {
+// A small HTML text box over the LCD, for typing on the Pi's own keyboard: used by UART send,
+// the AI chat box, and the AI settings fields. `cb(value)` runs on Enter; Esc cancels.
+let promptCallback = null;
+
+function textPrompt(placeholder, initial, cb, masked) {
   const el = document.getElementById('uartin');
-  el.value = '';
+  el.type = masked ? 'password' : 'text';
+  el.placeholder = placeholder || '';
+  el.value = initial || '';
+  promptCallback = cb;
   document.getElementById('uartbar').classList.add('show');
   el.focus();
+  el.select();
 }
 
 const UartScreen = List('UART', () => [], {
@@ -680,7 +691,7 @@ const UartScreen = List('UART', () => [], {
     text('Baud: ' + S.uartBaud, W - 4, LIST_Y + 14, 'right');
   },
   enter: () => { S.uart = []; pollUart(); },
-  soft: () => [BACK, { label: 'KIRIM', fn: showUartInput }, { label: 'BAUD', fn: cycleBaud }],
+  soft: () => [BACK, { label: 'KIRIM', fn: () => textPrompt('Ketik lalu Enter untuk kirim...', '', sendUart) }, { label: 'BAUD', fn: cycleBaud }],
 });
 
 // -------------------------------------------------------------- 1-Wire ---
@@ -836,6 +847,81 @@ const Snake = List('Snake', () => [], {
   leave() { snk = newSnake(); },
 });
 
+// ------------------------------------------------------------------- AI ---
+// A chat connection to any OpenAI-compatible /chat/completions endpoint (OpenAI, a local
+// server such as Ollama/LM Studio, OpenRouter, etc.) — the user points it at their own choice.
+
+async function loadAiConf() {
+  try { S.ai = await api('/api/ai'); } catch (e) { say('Hub: ' + e.message); }
+  dirty = true;
+}
+
+async function saveAiConf(patch) {
+  try { S.ai = await api('/api/ai', patch); beep('success'); } catch (e) { say('Hub: ' + e.message); return; }
+  dirty = true;
+}
+
+const AiSettings = List('Pengaturan AI', () => {
+  const c = S.ai || {};
+  return [
+    { label: 'Base URL', value: c.base_url || '-', act: () => textPrompt('https://api.openai.com/v1', c.base_url || '', v => saveAiConf({ base_url: v })) },
+    { label: 'Model', value: c.model || '-', act: () => textPrompt('gpt-4o-mini', c.model || '', v => saveAiConf({ model: v })) },
+    { label: 'API Key', value: c.has_key ? 'Sudah diisi' : 'Belum diisi', act: () => textPrompt('sk-...', '', v => saveAiConf({ api_key: v }), true) },
+    { label: 'Harus server gaya OpenAI' },
+    { label: '(chat completions)' },
+  ];
+}, { enter: loadAiConf, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadAiConf }] });
+
+async function loadAiChat() {
+  try { const r = await api('/api/ai_chat'); S.aiChat = r.history || []; } catch (e) { /* the hub-down card covers this */ }
+  dirty = true;
+}
+
+async function sendAiChat(msg) {
+  if (!msg || !msg.trim()) return;
+  S.aiChat = (S.aiChat || []).concat([{ role: 'user', content: msg }]);
+  busy = 'Menunggu AI...'; dirty = true;
+  let r;
+  try { r = await api('/api/ai_chat', { message: msg }); } catch (e) { r = { ok: false, error: 'Hub: ' + e.message }; }
+  busy = null;
+  if (r.ok) { S.aiChat = r.history || S.aiChat; beep('success'); } else { say(r.error || 'Gagal'); beep('error'); }
+  dirty = true;
+}
+
+async function clearAiChat() {
+  try { await api('/api/ai_chat', { clear: true }); } catch (e) { /* cleared locally anyway */ }
+  S.aiChat = [];
+  dirty = true;
+}
+
+const AiChat = List('Chat AI', () => [], {
+  tick: true,
+  draw() {
+    // Drawn at its native 128x51 (no resampling, unlike the idle mascot's clean x2): a fractional
+    // scale turns this 1-bit art into noise, and there is width to spare at full size here.
+    const a = ANIMS.laptop, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
+    const mw = 128, mh = 51;
+    if (im.complete && im.naturalWidth) {
+      g.imageSmoothingEnabled = false;
+      g.drawImage(im, W - mw, LIST_Y + 2, mw, mh);
+    }
+    icon('chat', W - mw - 14, LIST_Y + 4);
+    const textW_ = W - mw - 20;
+    const lines = [];
+    (S.aiChat || []).slice(-8).forEach(m => wrap((m.role === 'user' ? 'Anda: ' : 'AI: ') + m.content, textW_).forEach(l => lines.push(l)));
+    let y = LIST_Y + 14;
+    lines.slice(-10).forEach(l => { text(l, 4, y); y += 16; });
+    if (!(S.aiChat || []).length) text('Tekan KIRIM untuk mulai', 4, LIST_Y + 14);
+  },
+  enter: loadAiChat,
+  soft: () => [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'BERSIHKAN', fn: clearAiChat }],
+});
+
+const AiMenu = List('AI', () => [
+  { label: 'Obrolan', act: () => open(AiChat) },
+  { label: 'Pengaturan AI', act: () => open(AiSettings) },
+]);
+
 const APPS = [
   ['camera', 'Kamera', Camera, () => onoff('camera')],
   ['mic', 'Mikrofon', Mic, () => onoff('mic')],
@@ -855,6 +941,7 @@ const APPS = [
   ['music', 'Music Player', Music, () => '', true],
   ['clock', 'Jam', Clock, () => '', true],
   ['snake', 'Snake', Snake, () => '', true],
+  ['ai', 'AI', AiMenu, () => '', true],
   ['gear', 'Pengaturan', Settings, () => '', true],
   ['info', 'Info', Info, () => '', true],
 ];
@@ -1113,8 +1200,17 @@ document.getElementById('helpbtn').addEventListener('click', toggleHelp);
 
 document.getElementById('uartin').addEventListener('keydown', e => {
   e.stopPropagation();
-  if (e.key === 'Enter') { sendUart(e.target.value); document.getElementById('uartbar').classList.remove('show'); e.target.blur(); }
-  else if (e.key === 'Escape') { document.getElementById('uartbar').classList.remove('show'); e.target.blur(); }
+  if (e.key === 'Enter') {
+    const v = e.target.value;
+    document.getElementById('uartbar').classList.remove('show');
+    e.target.blur();
+    const cb = promptCallback; promptCallback = null;
+    if (cb) cb(v);
+  } else if (e.key === 'Escape') {
+    document.getElementById('uartbar').classList.remove('show');
+    e.target.blur();
+    promptCallback = null;
+  }
 });
 
 // The GTK window in pilink-hub has no frame: the page asks it to fit the device body, to move and to close.
