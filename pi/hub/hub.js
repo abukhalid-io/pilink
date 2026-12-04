@@ -953,10 +953,9 @@ async function clearAiChat() {
 const AiChat = List('Chat AI', () => [], {
   tick: true,
   draw() {
-    // Dolphin kept small in a bottom-left "tech frame" so the speech bubble above it gets
-    // most of the screen — the user asked for more room for the bubble text.
+    // Dolphin kept small in the bottom-left, unframed, so the speech bubble above it gets
+    // most of the screen.
     const fw = 132, fh = 80, fx = 4, fy = SOFT_Y - fh - 4;
-    boxOutline(fx, fy, fw, fh);
     const a = ANIMS.furippa1, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
     let mouthX = fx + fw - 10, mouthY = fy + fh / 2;   // roughly where the mouth is once the image loads
     if (im.complete && im.naturalWidth) {
