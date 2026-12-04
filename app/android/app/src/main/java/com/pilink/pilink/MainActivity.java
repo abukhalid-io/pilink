@@ -464,6 +464,7 @@ public class MainActivity extends FlutterActivity {
             l.open(Link.CH_VNC, "vnc", vnc);
             RfbClient client = new RfbClient(vnc, l.output(Link.CH_VNC));
             client.handshake();
+            android.util.Log.i("PiLink", "VNC handshake done");
             renderer.attach(client);
             synchronized (this) {
                 link = l;
@@ -480,6 +481,7 @@ public class MainActivity extends FlutterActivity {
             connected(pin != null ? "net" : "usb");
             client.run(renderer);
         } catch (IOException | RuntimeException e) {
+            android.util.Log.w("PiLink", "session ended", e);
             if (pfd == mine) {
                 String msg = e.getMessage();
                 if ("Wrong PIN".equals(msg)) status("PIN salah. Lihat PIN di Pi:  sudo grep PIN /etc/pilink/pilink.conf");

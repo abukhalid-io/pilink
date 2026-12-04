@@ -3,6 +3,7 @@ set -e
 case "$1" in
     remove)
         modprobe -r v4l2loopback 2>/dev/null || true
+        rm -f /usr/lib/pilink/wayvnc-nopower.so
         if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
         ;;
     purge)

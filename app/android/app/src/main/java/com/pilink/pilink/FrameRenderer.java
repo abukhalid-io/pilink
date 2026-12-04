@@ -25,6 +25,7 @@ final class FrameRenderer implements RfbClient.Listener {
     private volatile RfbClient rfb;
     private Bitmap bmp;
     private boolean scheduled;
+    private int draws;
 
     FrameRenderer(TextureRegistry.SurfaceProducer producer, SizeListener sizeListener) {
         this.producer = producer;
@@ -86,6 +87,8 @@ final class FrameRenderer implements RfbClient.Listener {
             b.setPixels(px, d.top * b.getWidth() + d.left, b.getWidth(), d.left, d.top, d.width(), d.height());
         }
         Surface s = producer.getSurface();
+        if (draws++ < 5) android.util.Log.i("PiLink", "draw " + d + " bmp " + b.getWidth() + "x" + b.getHeight()
+                + " px0=" + Integer.toHexString(px[px.length / 2]) + " surface " + (s == null ? "null" : s.isValid()));
         if (s == null || !s.isValid()) return;
         Canvas c;
         try {

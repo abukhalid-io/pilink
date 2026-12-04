@@ -41,6 +41,7 @@ AOA_STRINGS = ["PiLink", "PiLinkRemote", "Raspberry Pi USB remote", "1.0", "", "
 
 CONF_PATH = "/etc/pilink/pilink.conf"
 WAYVNC_CONF = "/etc/pilink/wayvnc.conf"
+WAYVNC_NOPOWER = "/usr/lib/pilink/wayvnc-nopower.so"  # built by postinst, see wayvnc-nopower.c
 RUN_DIR = "/run/pilink"
 CAMERA_DEV = "/dev/video42"
 
@@ -463,7 +464,9 @@ class VncServer:
         deadline = time.time() + 8
         while True:
             try:
-                return socket.create_connection(("127.0.0.1", self.port), timeout=2)
+                s = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+                s.settimeout(None)  # the timeout is for connecting only; VNC may be quiet for long
+                return s
             except OSError:
                 if self.proc.poll() is not None:
                     err = (self.proc.stderr.read() or b"").decode(errors="replace").strip()
@@ -482,6 +485,8 @@ class VncServer:
             if "--socket" in helptext:
                 cmd += ["-S", f"{env['XDG_RUNTIME_DIR']}/pilink-wayvnc.sock"]
             cmd += ["127.0.0.1", str(self.port)]
+            if os.path.exists(WAYVNC_NOPOWER):
+                cmd = ["env", "LD_PRELOAD=" + WAYVNC_NOPOWER] + cmd
         else:
             cmd = ["x11vnc", "-localhost", "-rfbport", str(self.port), "-nopw", "-forever",
                    "-shared", "-quiet", "-auth", "guess", "-nocursor"]

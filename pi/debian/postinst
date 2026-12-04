@@ -31,6 +31,15 @@ if [ "$1" = configure ]; then
             || echo "PiLink: virtual webcam not loaded yet. Reboot once to use the tablet camera."
     fi
 
+    # Lets wayvnc show the desktop on a Pi without a monitor (see wayvnc-nopower.c).
+    rm -f /usr/lib/pilink/wayvnc-nopower.so
+    if command -v cc >/dev/null 2>&1; then
+        cc -shared -fPIC -O2 -o /usr/lib/pilink/wayvnc-nopower.so /usr/lib/pilink/wayvnc-nopower.c -ldl 2>/dev/null \
+            || echo "PiLink: could not build wayvnc-nopower.so; without a monitor the desktop may stay grey."
+    else
+        echo "PiLink: no C compiler (sudo apt install gcc); without a monitor the desktop may stay grey."
+    fi
+
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
         systemctl enable pilink.service >/dev/null 2>&1

@@ -32,3 +32,9 @@
 - App: core/InternetRelay.java (a thread per connection direction, a 64-message queue with a 10 s limit, DNS to the tablet's servers then 1.1.1.1/8.8.8.8), globe toggle, ACCESS_NETWORK_STATE.
 - Verified: e2e (5 parallel connections, 300 KB up / 200 KB down, half-close, DNS, rules on/off). On the user's real Pi 5, via a TCP session tunnelled over SSH with the relay on the laptop: the Pi's public IP became the laptop's, https://example.com 200, 5 MB download at ~1.1 MB/s. Not yet tested over real USB AOA with a tablet on 4G.
 
+## v0.5.1–0.5.2 (2026-12-04): first real USB test (Pi 5 + Galaxy Tab A SM-P205, Android 11)
+- AOA works on real hardware: accessory mode, vnc + audio channels, adb through the Pi (18d1:2d01).
+- Bug 1 (0.5.1): the socket to wayvnc kept the 2 s connect timeout, so the VNC channel died while the app was still starting. Fixed with settimeout(None).
+- Bug 2 (0.5.2): with no monitor, labwc's headless output NOOP-1 reports power "off" and refuses to switch on, so wayvnc waits forever for a power-on event and sends a blank grey frame. This affects the system wayvnc too. Fix: `wayvnc-nopower.so` (LD_PRELOAD) hides zwlr_output_power_manager_v1 from PiLink's wayvnc. postinst compiles it with cc.
+- Verified on the real devices: the Pi desktop is shown on the tablet over USB. With the internet toggle on, the Pi's public IP became the tablet's (tablet on Wi‑Fi), with a 5 MB download at ~2.6 MB/s. The 4G path, mic, sensors and camera are not tested yet.
+

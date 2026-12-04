@@ -17,7 +17,7 @@ Tablet (USB-C) ── kabel ── Raspberry Pi (port USB-A)
 
 Pi memakai adaptornya sendiri (5V 5A). Tablet tidak bisa memberi daya ke Pi 5.
 
-> **Status:** sudah diuji di emulator Android dengan Pi simulasi, belum di Raspberry Pi 5 asli. Laporan berhasil/gagal sangat membantu (buka *Issue* dan sertakan `journalctl -u pilink -n 200`).
+> **Status:** sudah diuji di Raspberry Pi 5 asli (Pi OS Bookworm, labwc, tanpa monitor) dengan Galaxy Tab A lewat kabel USB: desktop, suara, dan internet tablet berjalan. Mikrofon, sensor, dan kamera belum diuji di perangkat asli. Laporan berhasil/gagal sangat membantu (buka *Issue* dan sertakan `journalctl -u pilink -n 200`).
 
 ## Pasang di Raspberry Pi (Linux)
 
@@ -67,6 +67,8 @@ sudo apt purge pilink          # hapus semuanya
 ```
 
 ### Pi tanpa monitor (headless)
+
+Tanpa monitor, labwc memakai output virtual yang selalu dianggap "mati", sehingga wayvnc biasa hanya mengirim layar abu-abu. Paket PiLink mengompilasi `wayvnc-nopower.so` saat instalasi (perlu `gcc`, sudah ada di Pi OS) supaya wayvnc PiLink tetap merekam desktop. Kalau desktop di tablet masih abu-abu: `sudo apt install gcc` lalu pasang ulang paket.
 
 PiLink membagikan desktop yang sedang aktif di Pi. Tanpa monitor, desktop itu harus tetap menyala sendiri. Belum diuji di Pi asli.
 
