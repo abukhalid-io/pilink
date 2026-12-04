@@ -205,6 +205,8 @@ class _RemotePageState extends State<RemotePage> {
                 f['camera'] == true,
                 () => _link.setFeature('camera', f['camera'] != true),
               ),
+              _btn(Icons.public, 'Internet tablet ke Pi (USB)', f['internet'] == true,
+                  () => _link.setFeature('internet', f['internet'] != true)),
               ValueListenableBuilder<bool>(
                 valueListenable: _link.cameraFront,
                 builder: (context, front, _) =>

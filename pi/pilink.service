@@ -4,6 +4,7 @@ After=multi-user.target
 
 [Service]
 ExecStart=/usr/bin/python3 -u /usr/lib/pilink/pilinkd.py
+ExecStopPost=/usr/bin/python3 /usr/lib/pilink/pilinkd.py --cleanup
 Restart=always
 RestartSec=2
 

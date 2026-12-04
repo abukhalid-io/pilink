@@ -16,7 +16,7 @@ import java.util.concurrent.LinkedBlockingQueue;
  */
 public final class Link {
     public static final int OPEN = 1, DATA = 2, CLOSE = 3, ERROR = 4, HELLO = 5;
-    public static final int CH_VNC = 1, CH_AUDIO = 2, CH_MIC = 3, CH_SENSORS = 4, CH_CAMERA = 5;
+    public static final int CH_VNC = 1, CH_AUDIO = 2, CH_MIC = 3, CH_SENSORS = 4, CH_CAMERA = 5, CH_INTERNET = 6;
     private static final int MAX_PAYLOAD = 16000;
 
     public interface Channel {

@@ -19,7 +19,7 @@ class PiLink {
 
   final status = ValueNotifier<String?>('Menyiapkan…');
   final screenSize = ValueNotifier<Size?>(null);
-  final features = ValueNotifier<Map<String, bool>>({'audio': true, 'mic': false, 'sensors': false, 'camera': false});
+  final features = ValueNotifier<Map<String, bool>>({'audio': true, 'mic': false, 'sensors': false, 'camera': false, 'internet': false});
   final cameraFront = ValueNotifier<bool>(false);
 
   /// 'usb', 'net' or null when not connected.
@@ -35,7 +35,7 @@ class PiLink {
     _ch.setMethodCallHandler(_onCall);
     final m = await _ch.invokeMapMethod<String, dynamic>('init');
     textureId = m!['textureId'] as int;
-    features.value = {for (final f in ['audio', 'mic', 'sensors', 'camera']) f: m[f] as bool};
+    features.value = {for (final f in ['audio', 'mic', 'sensors', 'camera', 'internet']) f: m[f] as bool};
     cameraFront.value = m['cameraFront'] as bool;
     host = m['host'] as String;
     port = m['port'] as int;
@@ -61,7 +61,7 @@ class PiLink {
   }
 
   static String _featureName(String n) =>
-      const {'audio': 'Suara Pi', 'mic': 'Mikrofon', 'sensors': 'Sensor', 'camera': 'Kamera'}[n] ?? n;
+      const {'audio': 'Suara Pi', 'mic': 'Mikrofon', 'sensors': 'Sensor', 'camera': 'Kamera', 'internet': 'Internet'}[n] ?? n;
 
   void connectNet(String host, int port, String pin) {
     this.host = host;

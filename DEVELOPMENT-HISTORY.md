@@ -26,3 +26,9 @@
 - Pi: UDP responder ("PILINK?" → "PILINK 1 <port> <name>"), NET_LISTEN=all default, global wrong-PIN throttle, postinst migrates 0.3.x default.
 - App: core/Discovery.java (broadcast + remembered address), "Cari Pi" dialog lists found Pis.
 - Verified: e2e (Java search ↔ pilinkd responder), broadcast answered on Linux (WSL), emulator found the fake Pi by broadcast and connected, deb fresh/upgrade/reinstall in WSL. Not tested on a real Pi or real Wi‑Fi router.
+
+## v0.5.0 (2026-12-04): tablet internet for the Pi
+- Pi: InternetService on channel "internet". iptables nat/filter chain PILINK redirects outgoing TCP and DNS to 127.0.0.1:7778 (original destination via SO_ORIGINAL_DST). Local nets are skipped and UDP 443 is rejected. A dummy `pilink0` default route (metric 4000) lets connect() work with no other route. Connections are multiplexed in one channel (op u8, id u16, body), ids go round so late messages never reach a new connection. USB only; network sessions get an error. Leftover rules are removed at start, with `--cleanup` and ExecStopPost. Depends gains iptables, iproute2.
+- App: core/InternetRelay.java (a thread per connection direction, a 64-message queue with a 10 s limit, DNS to the tablet's servers then 1.1.1.1/8.8.8.8), globe toggle, ACCESS_NETWORK_STATE.
+- Verified: e2e (5 parallel connections, 300 KB up / 200 KB down, half-close, DNS, rules on/off). On the user's real Pi 5, via a TCP session tunnelled over SSH with the relay on the laptop: the Pi's public IP became the laptop's, https://example.com 200, 5 MB download at ~1.1 MB/s. Not yet tested over real USB AOA with a tablet on 4G.
+

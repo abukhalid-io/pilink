@@ -10,6 +10,7 @@ Tablet (USB-C) ── kabel ── Raspberry Pi (port USB-A)
    mikrofon tablet       ⇒    input "Tablet-Mic-PiLink" di Pi
    sensor tablet         ⇒    /run/pilink/sensors.json + sensors.sock
    kamera tablet         ⇒    webcam /dev/video42 "Tablet Camera (PiLink)"
+   internet tablet (4G)  ⇒    internet Pi (hanya lewat USB)
         semua lewat satu koneksi Android Open Accessory (USB bulk),
         atau lewat jaringan (Wi‑Fi yang sama / Tailscale) dengan PIN
 ```
@@ -114,11 +115,21 @@ Membuat paket saja: `sh pi/build-deb.sh` (hasilnya di `pi/build/`).
 
 Butuh Android 7.0 ke atas.
 
-Toolbar (kiri atas, bisa dilipat): mode sentuh/trackpad · pas layar · keyboard transparan · keyboard sistem · ketik dengan suara · suara Pi · mikrofon ke Pi · sensor ke Pi · kamera ke Pi · ganti kamera depan/belakang · cari Pi / putus jaringan. Pilihan fitur diingat untuk sambungan berikutnya.
+Toolbar (kiri atas, bisa dilipat): mode sentuh/trackpad · pas layar · keyboard transparan · keyboard sistem · ketik dengan suara · suara Pi · mikrofon ke Pi · sensor ke Pi · kamera ke Pi · ganti kamera depan/belakang · internet tablet ke Pi · cari Pi / putus jaringan. Pilihan fitur diingat untuk sambungan berikutnya.
 
 ### Kamera tablet sebagai webcam Pi
 
 Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camera (PiLink)", bisa dipakai di browser, OBS, `ffplay /dev/video42`, dll. Video H.264 1280×720 30 fps (encoder hardware tablet), di Pi di-decode `ffmpeg` ke `v4l2loopback`. Paket memasang `v4l2loopback-dkms` + header kernel; kalau kamera menolak dengan "No virtual webcam", reboot sekali. Masih gagal: `sudo apt install linux-headers-$(uname -r) v4l2loopback-dkms` lalu reboot.
+
+### Internet tablet untuk Pi (4G)
+
+Nyalakan tombol bola dunia (Internet tablet ke Pi). Pi lalu memakai internet tablet (4G atau Wi‑Fi tablet) lewat kabel USB yang sama, bersamaan dengan remote. Tidak perlu hotspot atau tethering.
+
+- Cara kerja: koneksi TCP dan DNS dari program di Pi dialihkan `iptables` ke pilinkd, dikirim lewat saluran USB, lalu tablet yang membuka koneksi aslinya. Jaringan lokal (192.168.x, 10.x, Tailscale 100.x, dll.) tidak ikut dialihkan.
+- Hanya IPv4 TCP + DNS. Ping dan UDP lain (misalnya game, VPN WireGuard) tidak lewat. QUIC/HTTP3 ditolak supaya browser otomatis memakai TCP. Container Docker tidak ikut.
+- Hanya lewat kabel USB. Lewat Wi‑Fi/Tailscale fitur ini ditolak.
+- Mematikan tombol, mencabut kabel, atau menghentikan pilinkd langsung menghapus aturan `iptables` dan route `pilink0`.
+- Aturan ini berlaku untuk semua koneksi internet Pi selama tombol menyala, meskipun Pi punya Wi‑Fi sendiri.
 
 ### Lewat Wi‑Fi yang sama (tanpa kabel)
 

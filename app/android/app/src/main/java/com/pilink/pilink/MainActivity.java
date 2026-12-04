@@ -24,6 +24,7 @@ import android.view.WindowManager;
 import androidx.annotation.NonNull;
 
 import com.pilink.remote.core.Discovery;
+import com.pilink.remote.core.InternetRelay;
 import com.pilink.remote.core.Link;
 import com.pilink.remote.core.RfbClient;
 
@@ -55,7 +56,7 @@ public class MainActivity extends FlutterActivity {
     private static final String ACTION_PERMISSION = "com.pilink.pilink.USB_PERMISSION";
     private static final int REQ_PERMISSION = 1, REQ_VOICE = 2;
     private static final int MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4, MOD_SUPER = 8;
-    private static final String[] FEATURES = {"audio", "mic", "sensors", "camera"};
+    private static final String[] FEATURES = {"audio", "mic", "sensors", "camera", "internet"};
     private static final String IDLE = "Colok kabel USB ke Raspberry Pi yang sudah terpasang PiLink,\n"
             + "atau pilih \"Sambung lewat jaringan\" untuk Tailscale.";
 
@@ -75,6 +76,7 @@ public class MainActivity extends FlutterActivity {
     private MicStreamer mic;
     private SensorStreamer sensors;
     private CameraStreamer camera;
+    private InternetRelay internet;
     private MethodChannel.Result pendingVoice;
     private String pendingPermission; // feature waiting for a runtime permission
 
@@ -339,11 +341,25 @@ public class MainActivity extends FlutterActivity {
                         camera = c;
                     }
                     break;
+                case "internet":
+                    if (internet != null) { internet.stop(); internet = null; }
+                    if (on && l != null) {
+                        InternetRelay r = new InternetRelay(l, Link.CH_INTERNET, dnsServers(), ended::onEnded);
+                        r.start();
+                        internet = r;
+                    }
+                    break;
             }
         } catch (IOException | RuntimeException e) {
             return e.getMessage() == null ? e.toString() : e.getMessage();
         }
         return null;
+    }
+
+    private List<java.net.InetAddress> dnsServers() {
+        android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        android.net.LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
+        return lp == null ? new ArrayList<>() : lp.getDnsServers();
     }
 
     // ---- voice typing
@@ -484,6 +500,7 @@ public class MainActivity extends FlutterActivity {
         if (mic != null) { mic.stop(null); mic = null; }
         if (sensors != null) { sensors.stop(null); sensors = null; }
         if (camera != null) { camera.stop(null); camera = null; }
+        if (internet != null) { internet.stop(); internet = null; }
         rfb = null;
         link = null;
         if (pfd != null) {

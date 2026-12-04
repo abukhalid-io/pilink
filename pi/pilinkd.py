@@ -13,6 +13,7 @@ Several channels share the link; the app opens each one by service name:
   sensors  tablet sensor readings as JSON lines -> /run/pilink/sensors.sock and sensors.json
   camera   tablet camera as H.264 -> the "Tablet Camera (PiLink)" webcam, /dev/video42
            (opened as "camera:<rotation>", rotation in degrees clockwise)
+  internet the Pi uses the tablet's internet (USB only; see InternetService)
 
 Frame format (both directions): type u8, channel u8, length u16 big-endian, payload.
 """
@@ -497,6 +498,232 @@ class VncServer:
         self.proc = None
 
 
+# -------------------------------------------------------------- internet ---
+# Messages inside the "internet" channel: op u8, connection id u16, body.
+#   Pi -> tablet: CONNECT "ip:port", DATA, EOF (no more data), RESET, DNS (raw query, id 0)
+#   tablet -> Pi: DATA, EOF, RESET (also: connect failed), DNS (raw answer)
+NET_CONNECT, NET_DATA, NET_EOF, NET_RESET, NET_DNS = 1, 2, 3, 4, 5
+NET_HEAD = struct.Struct(">BH")
+NET_CHUNK = MAX_PAYLOAD - NET_HEAD.size   # one message per frame, never split
+INTERNET_PORT = 7778
+LOCAL_NETS = "0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/3"
+SO_ORIGINAL_DST = 80
+
+
+def _run(cmd, check=True):
+    return subprocess.run(cmd, capture_output=True, text=True, check=check)
+
+
+def internet_rules(on):
+    """While on, new TCP connections to the internet and all DNS queries made on this Pi are
+    redirected to InternetService (IPv4; Docker containers are not included). Off removes it all,
+    also leftovers from a crash."""
+    have_ipt = subprocess.run(["which", "iptables"], capture_output=True).returncode == 0
+    if have_ipt:
+        for table in ("nat", "filter"):
+            _run(["iptables", "-w", "-t", table, "-D", "OUTPUT", "-j", "PILINK"], check=False)
+            _run(["iptables", "-w", "-t", table, "-F", "PILINK"], check=False)
+            _run(["iptables", "-w", "-t", table, "-X", "PILINK"], check=False)
+    _run(["ip", "link", "del", "pilink0"], check=False)
+    if not on:
+        return
+    if not have_ipt:
+        raise RuntimeError("iptables is not installed on the Pi (sudo apt install iptables)")
+    port = str(INTERNET_PORT)
+    rules = {
+        "nat": [["-p", "udp", "--dport", "53", "!", "-d", "100.100.100.100", "-j", "REDIRECT", "--to-ports", port],
+                ["-d", LOCAL_NETS, "-j", "RETURN"],
+                ["-p", "tcp", "-j", "REDIRECT", "--to-ports", port]],
+        # QUIC (UDP 443) cannot be relayed; refusing it makes browsers switch to TCP at once.
+        "filter": [["-d", LOCAL_NETS, "-j", "RETURN"],
+                   ["-p", "udp", "--dport", "443", "-j", "REJECT"]],
+    }
+    try:
+        for table, rs in rules.items():
+            _run(["iptables", "-w", "-t", table, "-N", "PILINK"])
+            for r in rs:
+                _run(["iptables", "-w", "-t", table, "-A", "PILINK"] + r)
+            _run(["iptables", "-w", "-t", table, "-I", "OUTPUT", "-j", "PILINK"])
+        # With no default route at all, connect() fails before the rules above are reached.
+        _run(["ip", "link", "add", "pilink0", "type", "dummy"])
+        _run(["ip", "addr", "add", "10.255.255.1/32", "dev", "pilink0"])
+        _run(["ip", "link", "set", "pilink0", "up"])
+        _run(["ip", "route", "add", "default", "dev", "pilink0", "metric", "4000"])
+    except subprocess.CalledProcessError as e:
+        internet_rules(False)
+        raise RuntimeError("cannot set up internet sharing: %s" % (e.stderr or e).strip())
+
+
+def original_dst(sock):
+    raw = sock.getsockopt(socket.IPPROTO_IP, SO_ORIGINAL_DST, 16)
+    port, ip = struct.unpack_from(">H4s", raw, 2)
+    return socket.inet_ntoa(ip), port
+
+
+class _NetConn:
+    def __init__(self, sock):
+        self.sock = sock
+        self.down = queue.Queue(maxsize=64)   # tablet -> Pi program; full = slow program
+        self.ends = 0                         # directions finished; 2 = done
+
+
+class InternetService:
+    """The Pi uses the tablet's internet (4G or Wi-Fi). Programs on the Pi connect as usual;
+    internet_rules() sends their TCP connections and DNS queries here, and each one is relayed
+    to the tablet inside this single channel (see NET_*)."""
+
+    def __init__(self, send, closed, arg, rules=internet_rules, dst=original_dst, port=INTERNET_PORT):
+        self.send, self.rules, self.dst = send, rules, dst
+        self.lock = threading.Lock()
+        self.conns = {}
+        self.last_id = 0
+        self.dns_clients = {}
+        self.on = True
+        self.tcp = socket.socket()
+        self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.tcp.bind(("127.0.0.1", port))
+            self.tcp.listen(128)
+            self.udp.bind(("127.0.0.1", port))
+            rules(True)
+        except Exception:
+            self.tcp.close()
+            self.udp.close()
+            raise
+        log.info("sharing the tablet's internet")
+        threading.Thread(target=self._accept, daemon=True).start()
+        threading.Thread(target=self._dns, daemon=True).start()
+
+    def _out(self, op, cid, body=b""):
+        self.send(NET_HEAD.pack(op, cid) + body)
+
+    def _accept(self):
+        while self.on:
+            try:
+                sock, _ = self.tcp.accept()
+            except OSError:
+                continue
+            try:
+                ip, port = self.dst(sock)
+            except OSError:
+                sock.close()
+                continue
+            with self.lock:
+                # Ids go round, so late messages for an ended connection never reach a new one.
+                cid = next((i for i in (((self.last_id + k) % 65535) + 1 for k in range(65535))
+                            if i not in self.conns), None)
+                if cid is None:
+                    sock.close()
+                    continue
+                self.last_id = cid
+                conn = self.conns[cid] = _NetConn(sock)
+            self._out(NET_CONNECT, cid, ("%s:%d" % (ip, port)).encode())
+            threading.Thread(target=self._upload, args=(cid, conn), daemon=True).start()
+            threading.Thread(target=self._download, args=(cid, conn), daemon=True).start()
+
+    def _upload(self, cid, conn):
+        """Pi program -> tablet."""
+        try:
+            while True:
+                data = conn.sock.recv(NET_CHUNK)
+                if not data:
+                    break
+                self._out(NET_DATA, cid, data)
+            self._out(NET_EOF, cid)
+            self._finished(cid, conn)
+        except OSError:
+            self._reset(cid, conn, tell=True)
+
+    def _download(self, cid, conn):
+        """Tablet -> Pi program."""
+        try:
+            while True:
+                data = conn.down.get()
+                if data is None:            # the website closed its side
+                    conn.sock.shutdown(socket.SHUT_WR)
+                    self._finished(cid, conn)
+                    return
+                if data is NET_RESET:
+                    break
+                conn.sock.sendall(data)
+        except OSError:
+            self._reset(cid, conn, tell=True)
+            return
+        self._reset(cid, conn, tell=False)
+
+    def _finished(self, cid, conn):
+        with self.lock:
+            conn.ends += 1
+            done = conn.ends == 2 and self.conns.get(cid) is conn
+            if done:
+                del self.conns[cid]
+        if done:
+            conn.sock.close()
+
+    def _reset(self, cid, conn, tell):
+        with self.lock:
+            mine = self.conns.get(cid) is conn
+            if mine:
+                del self.conns[cid]
+        if mine:
+            conn.sock.close()   # also ends the download thread if its queue is full
+            try:
+                conn.down.put_nowait(NET_RESET)
+            except queue.Full:
+                pass
+            if tell:
+                try:
+                    self._out(NET_RESET, cid)
+                except Exception:
+                    pass
+
+    def _dns(self):
+        while self.on:
+            try:
+                q, client = self.udp.recvfrom(4096)
+            except OSError:
+                continue
+            if len(q) >= 12:
+                self.dns_clients[q[:2]] = client
+                self._out(NET_DNS, 0, q)
+
+    def write(self, data):
+        op, cid = NET_HEAD.unpack_from(data)
+        body = data[NET_HEAD.size:]
+        if op == NET_DNS:
+            client = self.dns_clients.pop(body[:2], None)
+            if client:
+                self.udp.sendto(body, client)
+            return
+        conn = self.conns.get(cid)
+        if conn is None:
+            return
+        if op == NET_RESET:
+            self._reset(cid, conn, tell=False)
+            return
+        try:
+            # Blocks the link while the program is slow to read; give up on it after 10 s.
+            conn.down.put(body if op == NET_DATA else None, timeout=10)
+        except queue.Full:
+            self._reset(cid, conn, tell=True)
+
+    def close(self):
+        self.on = False
+        try:
+            self.rules(False)
+        finally:
+            self.tcp.close()
+            self.udp.close()
+            for cid, conn in list(self.conns.items()):
+                self._reset(cid, conn, tell=False)
+            log.info("stopped sharing the tablet's internet")
+
+
+def usb_only(send, closed, arg):
+    raise RuntimeError("Sharing the tablet's internet works only over the USB cable")
+
+
 def make_services(vnc, hub):
     def audio(send, closed, arg):
         _, user, env = desktop_or_fail()
@@ -519,6 +746,7 @@ def make_services(vnc, hub):
         "mic": mic,
         "sensors": lambda send, closed, arg: SensorService(hub),
         "camera": camera_service,
+        "internet": InternetService,
     }
 
 
@@ -686,8 +914,12 @@ def run_accessory(dev, services):
 def main():
     import usb.core
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
+    internet_rules(False)  # leftovers, if the daemon was killed while sharing
+    if "--cleanup" in sys.argv:
+        return
     services = make_services(VncServer(), SensorHub())
-    threading.Thread(target=network_listener, args=(services,), daemon=True).start()
+    net_services = dict(services, internet=usb_only)
+    threading.Thread(target=network_listener, args=(net_services,), daemon=True).start()
     asked = set()
     log.info("PiLink daemon started, waiting for a phone on USB")
     while True:

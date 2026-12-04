@@ -247,6 +247,108 @@ def test_discovery(java, classes):
     print("discovery ok")
 
 
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def test_internet(java, classes):
+    """Pi programs -> InternetService -> one channel -> Java InternetRelay -> a "website", both
+    directions bigger than a frame, half-close, several connections at once, and DNS."""
+    import hashlib
+    import random
+    web = socket.socket()
+    web.bind(("127.0.0.1", 0))
+    web.listen(16)
+    reply_body = bytes(range(256)) * 800            # 204800 bytes back to the Pi
+
+    def website():
+        while True:
+            w, _ = web.accept()
+
+            def one(w=w):
+                got = b""
+                while True:
+                    d = w.recv(65536)
+                    if not d:
+                        break
+                    got += d
+                w.sendall(b"GOT %d %s\n" % (len(got), hashlib.sha256(got).hexdigest().encode()) + reply_body)
+                w.close()
+            threading.Thread(target=one, daemon=True).start()
+    threading.Thread(target=website, daemon=True).start()
+
+    rules = []
+    port = free_port()
+    services = {"internet": lambda send, closed, arg: pilinkd.InternetService(
+        send, closed, arg, rules=rules.append, dst=lambda s: ("127.0.0.1", web.getsockname()[1]), port=port)}
+    srv = listener()
+
+    def pi():
+        c, _ = srv.accept()
+
+        def read():
+            data = c.recv(16384)
+            if not data:
+                raise ConnectionError
+            return data
+        try:
+            pilinkd.Session(read, c.sendall, services).run()
+        except (ConnectionError, OSError):
+            pass
+    threading.Thread(target=pi, daemon=True).start()
+    tablet = subprocess.Popen([java, "-cp", classes, "InternetCheck", str(srv.getsockname()[1])], stdin=subprocess.PIPE)
+    try:
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                threading.Event().wait(0.1)
+        results = {}
+
+        def program(i):
+            data = random.randbytes(300000 + i)
+            c = socket.create_connection(("127.0.0.1", port), timeout=20)
+            c.sendall(data)
+            c.shutdown(socket.SHUT_WR)
+            got = b""
+            while True:
+                d = c.recv(65536)
+                if not d:
+                    break
+                got += d
+            c.close()
+            results[i] = got == b"GOT %d %s\n" % (len(data), hashlib.sha256(data).hexdigest().encode()) + reply_body
+        ts = [threading.Thread(target=program, args=(i,)) for i in range(5)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(60)
+        assert results == {i: True for i in range(5)}, results
+        print("internet TCP ok (5 connections, 300 KB up, 200 KB down each)")
+
+        q = struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + b"\x07example\x03com\x00" + struct.pack(">HH", 1, 1)
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        u.settimeout(8)
+        u.sendto(q, ("127.0.0.1", port))
+        a, _ = u.recvfrom(4096)
+        assert a[:2] == b"\x12\x34" and struct.unpack(">H", a[6:8])[0] > 0, a
+        print("internet DNS ok (example.com answered via the tablet side)")
+    finally:
+        tablet.stdin.close()
+        tablet.wait(10)
+    for _ in range(50):
+        if rules == [True, False]:
+            break
+        threading.Event().wait(0.1)
+    assert rules == [True, False], rules
+    print("internet rules on/off ok")
+
+
 def listener():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -270,9 +372,11 @@ def main():
     out = os.path.join(ROOT, "tests", "build")
     core = os.path.join(ROOT, "app", "android", "app", "src", "main", "java", "com", "pilink", "remote", "core")
     subprocess.check_call([javac, "-d", out, os.path.join(core, "Link.java"), os.path.join(core, "RfbClient.java"),
-                           os.path.join(core, "Discovery.java"), os.path.join(ROOT, "tests", "Harness.java"),
-                           os.path.join(ROOT, "tests", "DiscoveryCheck.java")])
+                           os.path.join(core, "Discovery.java"), os.path.join(core, "InternetRelay.java"),
+                           os.path.join(ROOT, "tests", "Harness.java"), os.path.join(ROOT, "tests", "DiscoveryCheck.java"),
+                           os.path.join(ROOT, "tests", "InternetCheck.java")])
     test_discovery(java, out)
+    test_internet(java, out)
     dump = os.path.join(run_dir, "pixels.bin")
     rc = subprocess.call([java, "-cp", out, "Harness", str(link_srv.getsockname()[1]), dump], timeout=30)
     print("server saw:", events)
