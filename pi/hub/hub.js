@@ -90,22 +90,26 @@ function boxOutline(x, y, w, h) {
   g.fillRect(x, y, 1, h); g.fillRect(x + w - 1, y, 1, h);
 }
 
-// A comic-style speech bubble: white interior, thin black border, a tail from the edge
-// points (ax,ay)-(bx,by) to the tip (tx,ty) (e.g. the dolphin's mouth). For the chat text,
-// not the dolphin's own frame.
+// A comic-style speech bubble: white interior, thin black border, a tail off the bubble's
+// left edge (base points (ax,ay)-(bx,by), both at x == the bubble's own x) to the tip
+// (tx,ty) (e.g. the dolphin's mouth). For the chat text, not the dolphin's own frame.
 function speechBubble(x, y, w, h, ax, ay, bx, by, tx, ty) {
-  g.beginPath(); g.roundRect(x, y, w, h, 10); g.fill();
-  g.fillStyle = PAPER;
-  g.beginPath(); g.roundRect(x + 2, y + 2, w - 4, h - 4, 8); g.fill();
   g.fillStyle = INK;
-  g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(tx, ty); g.closePath(); g.fill();
-  // Hollow the tail out to a thin outline (white inside), matching the bubble's own border,
-  // instead of a solid black wedge.
+  g.beginPath();
+  g.roundRect(x, y, w, h, 10);
+  g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(tx, ty); g.closePath();
+  g.fill();
+  // Inner (white) layer: the tail's base stays flush with the bubble's own inner edge (x + 2)
+  // so the two white interiors merge with no ink seam between them; only the tip is pulled
+  // back a couple px, so just the tail's two side edges get a visible outline.
   const cx = (ax + bx + tx) / 3, cy = (ay + by + ty) / 3;
-  const shrink = (px, py) => { const dx = cx - px, dy = cy - py, d = Math.hypot(dx, dy) || 1; return [px + dx * 2 / d, py + dy * 2 / d]; };
-  const [iax, iay] = shrink(ax, ay), [ibx, iby] = shrink(bx, by), [itx, ity] = shrink(tx, ty);
+  const d = Math.hypot(cx - tx, cy - ty) || 1;
+  const itx = tx + (cx - tx) * 2 / d, ity = ty + (cy - ty) * 2 / d;
   g.fillStyle = PAPER;
-  g.beginPath(); g.moveTo(iax, iay); g.lineTo(ibx, iby); g.lineTo(itx, ity); g.closePath(); g.fill();
+  g.beginPath();
+  g.roundRect(x + 2, y + 2, w - 4, h - 4, 8);
+  g.moveTo(ax + 2, ay); g.lineTo(bx + 2, by); g.lineTo(itx, ity); g.closePath();
+  g.fill();
   g.fillStyle = INK;
 }
 

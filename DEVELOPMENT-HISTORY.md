@@ -124,3 +124,8 @@
 - The user didn't like the tail pointer (the triangle aiming at the dolphin's mouth) being solid black — it didn't match the bubble's own white-interior/thin-border look.
 - `speechBubble()` in `pi/hub/hub.js` now shrinks a second, inner triangle (each vertex pulled 2px toward the tail's centroid) and fills it with `PAPER`, leaving a thin black outline instead of a solid wedge — the same "ink rect, then smaller paper rect inset" trick the bubble body itself already uses, just applied to the triangle.
 - Verified visually with the same local mock-server technique (zoomed crop of the tail region). Not verified on the real Pi/hardware.
+
+## v0.8.10 (2026-12-04): merge the tail seamlessly into the bubble border instead of a separate shape
+- v0.8.9's hollow tail fixed the solid-black look but left a visible seam: a thin ink wall where the tail's inner white triangle met the bubble's inner white rounded-rect, because the tail's base points were pulled inward toward its own centroid rather than lining up with the bubble's inner edge.
+- `speechBubble()` in `pi/hub/hub.js` now only pulls back the tail's *tip* (2px, toward its own centroid) to get a thin outlined point; the two base points stay exactly flush with the bubble's inner edge (`x + 2`), so the tail's white interior merges directly into the bubble's — no gap, no seam, matching how a real comic-style tail flows out of its bubble as one continuous outline.
+- Verified visually (zoomed crop of the junction, plus a full-screen render) with the same local mock-server + temporary `window.__dbg` technique. Not verified on the real Pi/hardware.
