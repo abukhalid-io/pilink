@@ -543,12 +543,23 @@ def extract_skill(reply):
     return {"name": (name or "Skill")[:40], "code": code}
 
 
+AI_PROVIDERS = {
+    "local": {"label": "AI Lokal (Pi)", "base_url": "http://127.0.0.1:8099/v1",
+              "model": "qwen2.5-coder-1.5b-instruct", "needs_key": False},
+    "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1",
+               "model": "gpt-4o-mini", "needs_key": True},
+    "sumopod": {"label": "Sumopod", "base_url": "https://ai.sumopod.com/v1",
+                "model": "gpt-4o-mini", "needs_key": True},
+    "custom": {"label": "Lainnya", "base_url": "", "model": "", "needs_key": True},
+}
+
+
 class Ai:
-    """A chat connection to an OpenAI-compatible /chat/completions endpoint (OpenAI, a local
-    server like Ollama/LM Studio, OpenRouter, etc.) that the user points at their own choice."""
+    """A chat connection to an OpenAI-compatible /chat/completions endpoint - either a known
+    `AI_PROVIDERS` preset the user picked, or a fully manual base_url/model (provider "custom")."""
 
     def __init__(self):
-        self.conf = {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"}
+        self.conf = {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "provider": "custom"}
         try:
             with open(AI_CONF, encoding="utf-8") as f:
                 self.conf.update(json.load(f))
@@ -567,20 +578,45 @@ class Ai:
             return ""
 
     def status(self):
-        return {"ok": True, "base_url": self.conf["base_url"], "model": self.conf["model"], "has_key": self.has_key()}
+        return {"ok": True, "base_url": self.conf["base_url"], "model": self.conf["model"],
+                "has_key": self.has_key(), "provider": self.conf.get("provider", "custom")}
+
+    def _save(self):
+        os.makedirs(os.path.dirname(AI_CONF), exist_ok=True)
+        with open(AI_CONF, "w", encoding="utf-8") as f:
+            json.dump(self.conf, f)
+
+    def _save_key(self, api_key):
+        with open(AI_KEY, "w", encoding="utf-8") as f:
+            f.write(api_key.strip())
+        os.chmod(AI_KEY, 0o600)
 
     def set_conf(self, base_url=None, model=None, api_key=None):
         if base_url is not None:
             self.conf["base_url"] = base_url
+            self.conf["provider"] = "custom"
         if model is not None:
             self.conf["model"] = model
-        os.makedirs(os.path.dirname(AI_CONF), exist_ok=True)
-        with open(AI_CONF, "w", encoding="utf-8") as f:
-            json.dump(self.conf, f)
+        self._save()
         if api_key is not None and api_key != "":
-            with open(AI_KEY, "w", encoding="utf-8") as f:
-                f.write(api_key.strip())
-            os.chmod(AI_KEY, 0o600)
+            self._save_key(api_key)
+        return self.status()
+
+    def set_provider(self, provider_id, api_key=None):
+        """Switches to a one-tap preset: fills in base_url/model, and for a provider that needs
+        no key (the local llama-server) writes a dummy one so chat() doesn't refuse to run."""
+        preset = AI_PROVIDERS.get(provider_id)
+        if not preset:
+            return {"ok": False, "error": "Penyedia tidak dikenal"}
+        self.conf["provider"] = provider_id
+        if preset["base_url"]:
+            self.conf["base_url"] = preset["base_url"]
+            self.conf["model"] = preset["model"]
+        self._save()
+        if not preset["needs_key"]:
+            self._save_key("local")
+        elif api_key:
+            self._save_key(api_key)
         return self.status()
 
     def chat(self, message):
@@ -893,7 +929,12 @@ class Hub:
                 return {"ok": True}
             self.uart.want()
             return {"ok": True, "lines": self.uart.lines[-40:], "baud": self.uart.baud}
+        if path == "/api/ai_providers":
+            return {"ok": True, "providers": [dict(id=k, label=v["label"], needs_key=v["needs_key"])
+                                               for k, v in AI_PROVIDERS.items()]}
         if path == "/api/ai":
+            if body.get("provider"):
+                return self.ai.set_provider(body["provider"], body.get("api_key"))
             if body:
                 return self.ai.set_conf(body.get("base_url"), body.get("model"), body.get("api_key"))
             return self.ai.status()

@@ -963,7 +963,10 @@ const Snake = List('Snake', () => [], {
 // server such as Ollama/LM Studio, OpenRouter, etc.) — the user points it at their own choice.
 
 async function loadAiConf() {
-  try { S.ai = await api('/api/ai'); } catch (e) { say('Hub: ' + e.message); }
+  try {
+    S.ai = await api('/api/ai');
+    if (!S.aiProviders) S.aiProviders = (await api('/api/ai_providers')).providers || [];
+  } catch (e) { say('Hub: ' + e.message); }
   dirty = true;
 }
 
@@ -972,14 +975,28 @@ async function saveAiConf(patch) {
   dirty = true;
 }
 
+function pickAiProvider() {
+  const items = (S.aiProviders || []).map(p => ({ label: p.label, value: p.id }));
+  if (!items.length) return;
+  open(Picker('Penyedia AI', items, providerId => {
+    const preset = S.aiProviders.find(p => p.id === providerId);
+    if (preset && preset.needs_key && providerId !== 'custom') {
+      textPrompt('sk-...', '', v => saveAiConf({ provider: providerId, api_key: v }), true);
+    } else {
+      saveAiConf({ provider: providerId });
+    }
+  }));
+}
+
 const AiSettings = List('Pengaturan AI', () => {
   const c = S.ai || {};
+  const preset = (S.aiProviders || []).find(p => p.id === c.provider);
   return [
+    { label: 'Penyedia AI', value: preset ? preset.label : (c.provider || '-'), act: pickAiProvider },
     { label: 'Base URL', value: c.base_url || '-', act: () => textPrompt('https://api.openai.com/v1', c.base_url || '', v => saveAiConf({ base_url: v })) },
     { label: 'Model', value: c.model || '-', act: () => textPrompt('gpt-4o-mini', c.model || '', v => saveAiConf({ model: v })) },
     { label: 'API Key', value: c.has_key ? 'Sudah diisi' : 'Belum diisi', act: () => textPrompt('sk-...', '', v => saveAiConf({ api_key: v }), true) },
-    { label: 'Harus server gaya OpenAI' },
-    { label: '(chat completions)' },
+    ...(!c.provider || c.provider === 'custom' ? [{ label: 'Harus server gaya OpenAI' }, { label: '(chat completions)' }] : []),
   ];
 }, { enter: loadAiConf, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadAiConf }] });
 
