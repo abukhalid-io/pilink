@@ -953,26 +953,31 @@ async function clearAiChat() {
 const AiChat = List('Chat AI', () => [], {
   tick: true,
   draw() {
-    // Dolphin kept small in the bottom-left, unframed, so the speech bubble above it gets
-    // most of the screen.
-    const fw = 132, fh = 80, fx = 4, fy = SOFT_Y - fh - 4;
+    // A rounded input bar along the bottom, the dolphin at the left above it, and the
+    // speech bubble filling the rest of the row to the right (not spanning the full width).
+    const ih = 20, ix = 4, iw = W - 8, iy = SOFT_Y - ih - 4;
+    const fw = 100, fx = 4, fy = LIST_Y + 2, fh = iy - 6 - fy;
     const a = busy ? ANIMS.furippaTalk : ANIMS.furippa1, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
-    let mouthX = fx + fw - 10, mouthY = fy + fh / 2;   // roughly where the mouth is once the image loads
+    let mouthX = fx + fw - 6, mouthY = fy + fh / 2;   // roughly where the mouth is once the image loads
     if (im.complete && im.naturalWidth) {
       const scale = Math.min((fw - 8) / im.naturalWidth, (fh - 8) / im.naturalHeight, 2.2);
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
-      const ix = fx + ((fw - w) >> 1), iy = fy + ((fh - h) >> 1);
+      const dx = fx + ((fw - w) >> 1), dy = fy + ((fh - h) >> 1);
       g.imageSmoothingEnabled = false;
-      g.drawImage(im, ix, iy, w, h);
-      mouthX = ix + w * 0.8; mouthY = iy + h * 0.68;
+      g.drawImage(im, dx, dy, w, h);
+      mouthX = dx + w * 0.8; mouthY = dy + h * 0.68;
     }
-    const bx = 4, by = LIST_Y + 2, bw = W - 8, bh = fy - 6 - by;
-    speechBubble(bx, by, bw, bh, bx + 20, by + bh - 3, bx + 44, by + bh - 3, mouthX, mouthY);
+    const bx = fx + fw + 6, by = fy, bw = W - 4 - bx, bh = fh;
+    speechBubble(bx, by, bw, bh, bx, by + bh * 0.4, bx, by + bh * 0.4 + 16, mouthX, mouthY);
     const last = (S.aiChat || [])[(S.aiChat || []).length - 1];
     const msg = last ? (last.role === 'user' ? 'Anda: ' : '') + last.content : 'Tekan KIRIM untuk mulai ngobrol';
-    const maxLines = Math.floor((bh - 20) / 16);
-    let y = by + 18;
-    wrap(msg, bw - 24).slice(0, maxLines).forEach(l => { text(l, bx + 12, y); y += 16; });
+    const maxLines = Math.floor((bh - 16) / 16);
+    let y = by + 16;
+    wrap(msg, bw - 20).slice(0, maxLines).forEach(l => { text(l, bx + 10, y); y += 16; });
+
+    g.fillStyle = INK; rr(ix, iy, iw, ih, 8);
+    g.fillStyle = PAPER; rr(ix + 1, iy + 1, iw - 2, ih - 2, 7);
+    g.fillStyle = INK; text('Ketik pesan...', ix + 10, iy + 14);
   },
   enter: loadAiChat,
   soft: () => [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'BERSIHKAN', fn: clearAiChat }],
