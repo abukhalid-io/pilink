@@ -79,6 +79,8 @@ public class MainActivity extends FlutterActivity {
     private InternetRelay internet;
     private MethodChannel.Result pendingVoice;
     private String pendingPermission; // feature waiting for a runtime permission
+    // Set once Flutter asked for "init": messages sent to it before that are lost, so no session starts earlier.
+    private boolean dartReady;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -122,12 +124,13 @@ public class MainActivity extends FlutterActivity {
 
     @Override protected void onNewIntent(@NonNull Intent intent) {
         super.onNewIntent(intent);
-        handleIntent(intent);
+        setIntent(intent);  // "init" handles it if Flutter is not ready yet
+        if (dartReady) handleIntent(intent);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (pfd == null && channel != null) findAccessory();
+        if (pfd == null && dartReady) findAccessory();
     }
 
     @Override protected void onDestroy() {
@@ -151,6 +154,7 @@ public class MainActivity extends FlutterActivity {
                 m.put("port", prefs.getInt("net_port", 7777));
                 m.put("pin", prefs.getString("net_pin", ""));
                 result.success(m);
+                dartReady = true;
                 status(IDLE);
                 handleIntent(getIntent());
                 if (pfd == null) findAccessory();
@@ -454,8 +458,19 @@ public class MainActivity extends FlutterActivity {
 
     private void session(Closeable mine, InputStream in, OutputStream out, String pin) {
         Link l = new Link(in, out);
+        boolean usbSession = pin == null;
         try {
-            l.start(null);
+            if (usbSession) {
+                l.startSynced(null);
+                main.postDelayed(() -> {
+                    if (pfd == mine && !l.isSynced()) {
+                        status("Raspberry Pi belum menjawab. Pastikan PiLink di Pi versi terbaru:\n"
+                                + "sudo apt install ./pilink.deb  (lihat README)");
+                    }
+                }, 4000);
+            } else {
+                l.start(null);
+            }
             if (pin != null) {
                 byte[] p = pin.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 l.send(Link.HELLO, 0, p, 0, p.length);
@@ -484,14 +499,19 @@ public class MainActivity extends FlutterActivity {
             android.util.Log.w("PiLink", "session ended", e);
             if (pfd == mine) {
                 String msg = e.getMessage();
-                if ("Wrong PIN".equals(msg)) status("PIN salah. Lihat PIN di Pi:  sudo grep PIN /etc/pilink/pilink.conf");
+                if (usbSession) status("Menyambung ulang ke Raspberry Pi…");
+                else if ("Wrong PIN".equals(msg)) status("PIN salah. Lihat PIN di Pi:  sudo grep PIN /etc/pilink/pilink.conf");
                 else status("Terputus: " + msg + (pin != null ? "\n\nSambungkan lagi lewat menu." : "\n\nCabut lalu colok lagi kabelnya."));
             }
         } finally {
             main.post(() -> {
                 synchronized (this) {
-                    if (pfd == mine) disconnect();
+                    if (pfd != mine) return;
+                    disconnect();
                 }
+                // The cable is still in (a detach would have cleared pfd first): pilinkd restarted
+                // or the link hiccuped, so open the accessory again instead of asking to replug.
+                if (usbSession) main.postDelayed(() -> { if (pfd == null) findAccessory(); }, 700);
             });
         }
     }

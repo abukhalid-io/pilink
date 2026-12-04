@@ -228,6 +228,27 @@ def test_network_pin():
     print("network PIN ok")
 
 
+def test_usb_sync():
+    """A restarted app sends HELLO "sync:<nonce>": the Pi closes the old app's channels and echoes."""
+    sent, closed = [], []
+
+    class Svc:
+        def __init__(self, send, closed_, arg):
+            pass
+
+        def write(self, data):
+            pass
+
+        def close(self):
+            closed.append(1)
+    s = pilinkd.Session(lambda: b"", sent.append, {"svc": Svc})
+    s.handle(pilinkd.OPEN, 3, b"svc")
+    s.handle(pilinkd.HELLO, 0, b"sync:abc")
+    assert closed == [1] and not s.channels, (closed, s.channels)
+    assert sent == [pilinkd.frame(pilinkd.HELLO, 0, b"sync:abc")], sent
+    print("usb sync ok")
+
+
 def test_camera_command():
     assert "transpose=1," in " ".join(pilinkd.camera_command(90))
     assert pilinkd.camera_command(0)[-1] == pilinkd.CAMERA_DEV
@@ -360,6 +381,7 @@ def main():
     test_parser()
     test_network_pin()
     test_camera_command()
+    test_usb_sync()
     vnc_srv, link_srv = listener(), listener()
     threading.Thread(target=fake_vnc, args=(vnc_srv,), daemon=True).start()
     run_dir = tempfile.mkdtemp()

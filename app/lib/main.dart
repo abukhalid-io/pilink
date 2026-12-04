@@ -157,7 +157,12 @@ class _RemotePageState extends State<RemotePage> {
                     height: MediaQuery.of(context).size.height * 0.42,
                     child: KeyboardOverlay(link: _link, onHide: () => setState(() => _keyboard = false)),
                   ),
-                Positioned(top: 8, left: 8, child: _toolbar()),
+                // Bottom right, within reach of the right thumb; above the transparent keyboard when it is open.
+                Positioned(
+                  right: 8,
+                  bottom: _keyboard ? MediaQuery.of(context).size.height * 0.42 + 8 : 8,
+                  child: _toolbar(),
+                ),
               ],
             ),
     );
@@ -171,8 +176,8 @@ class _RemotePageState extends State<RemotePage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _btn(_toolbarOpen ? Icons.chevron_left : Icons.menu, 'Menu', false, () => setState(() => _toolbarOpen = !_toolbarOpen)),
-            if (_toolbarOpen) ...[
+            // Reversed: the most used buttons (touch mode, fit, keyboard) end up next to the thumb.
+            if (_toolbarOpen) ...<Widget>[
               _btn(
                 _mode == InputMode.touch ? Icons.touch_app : Icons.mouse,
                 _mode == InputMode.touch ? 'Mode sentuh (ketuk = klik di situ)' : 'Mode trackpad (geser = gerakkan kursor)',
@@ -218,7 +223,9 @@ class _RemotePageState extends State<RemotePage> {
                     ? _btn(Icons.link_off, 'Putuskan jaringan', false, _link.disconnect)
                     : _btn(Icons.wifi_find, 'Cari Pi (Wi‑Fi / Tailscale)', false, _netDialog),
               ),
-            ],
+            ].reversed,
+            // Last, so the button that opens and closes the bar sits right under the thumb.
+            _btn(_toolbarOpen ? Icons.chevron_right : Icons.menu, 'Menu', false, () => setState(() => _toolbarOpen = !_toolbarOpen)),
           ],
         ),
       ),

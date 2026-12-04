@@ -139,6 +139,13 @@ class Session:
                     self.send(ERROR, ch, str(e).encode("utf-8")[:MAX_PAYLOAD])
         elif ftype == CLOSE:
             self._close(ch)
+        elif ftype == HELLO and ch == 0 and payload.startswith(b"sync:"):
+            # A (re)started app: drop what an earlier app left open, then echo, so the app
+            # knows where our frames start again.
+            for c in list(self.channels):
+                self._close(c)
+            log.info("app synced")
+            self.send(HELLO, 0, payload)
 
     def run(self, pending=(), parser=None):
         """pending/parser: frames and buffered bytes already read before the session started
@@ -718,8 +725,12 @@ class InternetService:
         try:
             self.rules(False)
         finally:
-            self.tcp.close()
-            self.udp.close()
+            for sock in (self.tcp, self.udp):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)  # wakes the accept/recv thread, which frees the port
+                except OSError:
+                    pass
+                sock.close()
             for cid, conn in list(self.conns.items()):
                 self._reset(cid, conn, tell=False)
             log.info("stopped sharing the tablet's internet")
@@ -908,8 +919,14 @@ def run_accessory(dev, services):
         ep_out.write(data, timeout=3000)
 
     log.info("phone connected in accessory mode")
+    session = Session(usb_read, usb_write, services)
     try:
-        Session(usb_read, usb_write, services).run()
+        # Tells an app that is still running from an earlier session to start over.
+        session.send(HELLO, 0, b"reset")
+    except usb.core.USBError:
+        pass  # the app is not reading yet; it skips this when it syncs
+    try:
+        session.run()
     except usb.core.USBError as e:
         log.info("phone disconnected: %s", e)
     finally:
@@ -935,7 +952,7 @@ def main():
             except Exception as e:
                 log.warning("session error: %s", e)
             asked.clear()
-            time.sleep(1)
+            time.sleep(0.25)
             continue
         present = set()
         for dev in usb.core.find(find_all=True):
@@ -950,7 +967,7 @@ def main():
             except usb.core.USBError:
                 pass  # not an Android device
         asked &= present
-        time.sleep(1)
+        time.sleep(0.25)
 
 
 if __name__ == "__main__":

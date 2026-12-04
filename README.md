@@ -117,7 +117,7 @@ Membuat paket saja: `sh pi/build-deb.sh` (hasilnya di `pi/build/`).
 
 Butuh Android 7.0 ke atas.
 
-Toolbar (kiri atas, bisa dilipat): mode sentuh/trackpad · pas layar · keyboard transparan · keyboard sistem · ketik dengan suara · suara Pi · mikrofon ke Pi · sensor ke Pi · kamera ke Pi · ganti kamera depan/belakang · internet tablet ke Pi · cari Pi / putus jaringan. Pilihan fitur diingat untuk sambungan berikutnya.
+Toolbar (kanan bawah, dekat jempol kanan, bisa dilipat dengan tombol paling kanan): mode sentuh/trackpad · pas layar · keyboard transparan · keyboard sistem · ketik dengan suara · suara Pi · mikrofon ke Pi · sensor ke Pi · kamera ke Pi · ganti kamera depan/belakang · internet tablet ke Pi · cari Pi / putus jaringan. Pilihan fitur diingat untuk sambungan berikutnya. Kalau pilinkd di Pi restart (misalnya saat upgrade), aplikasi menyambung ulang sendiri tanpa cabut kabel.
 
 ### Kamera tablet sebagai webcam Pi
 

@@ -25,6 +25,9 @@ public final class Link {
         void onClosed(String reason);
     }
 
+    /** Message of the IOException that ends a link when the Pi's daemon restarted. */
+    public static final String RESTARTED = "PiLink on the Pi restarted";
+
     public interface LostListener { void onLost(String reason); }
 
     private final DataInputStream in;
@@ -42,10 +45,58 @@ public final class Link {
     /** False once the link itself is gone (as opposed to a single channel being closed). */
     public boolean isAlive() { return alive; }
 
+    private volatile byte[] syncFrame;
+    private volatile boolean synced;
+
+    /** True once the Pi answered the sync of {@link #startSynced} (always true after {@link #start}). */
+    public boolean isSynced() { return synced; }
+
     public void start(LostListener lost) {
+        synced = true;
+        startReader(lost);
+    }
+
+    /**
+     * For USB: the cable may still hold bytes of an earlier session, and the Pi may still have
+     * channels open from an earlier app. Asks the Pi to start over (HELLO "sync:<nonce>") and
+     * ignores everything until the Pi's echo, so frames are read from a clean boundary.
+     */
+    public void startSynced(LostListener lost) throws IOException {
+        byte[] p = ("sync:" + Long.toHexString(System.nanoTime() ^ new java.util.Random().nextLong()))
+                .getBytes(StandardCharsets.US_ASCII);
+        byte[] f = new byte[4 + p.length];
+        f[0] = HELLO;
+        f[3] = (byte) p.length;
+        System.arraycopy(p, 0, f, 4, p.length);
+        syncFrame = f;
+        startReader(lost);
+        send(HELLO, 0, p, 0, p.length);
+    }
+
+    private void skipToSync() throws IOException {
+        byte[] want = syncFrame;
+        byte[] win = new byte[want.length];
+        int n = 0;
+        while (true) {
+            int b = in.read();
+            if (b < 0) throw new IOException("link closed");
+            if (n == win.length) {
+                System.arraycopy(win, 1, win, 0, n - 1);
+                n--;
+            }
+            win[n++] = (byte) b;
+            if (n == win.length && java.util.Arrays.equals(win, want)) return;
+        }
+    }
+
+    private void startReader(LostListener lost) {
         Thread t = new Thread(() -> {
             String reason;
             try {
+                if (!synced) {
+                    skipToSync();
+                    synced = true;
+                }
                 readLoop();
                 reason = "link closed";
             } catch (IOException e) {
@@ -71,6 +122,10 @@ public final class Link {
             in.readFully(buf, 0, len);
             // An error on channel 0 is about the whole link (e.g. a wrong network PIN).
             if (ch == 0 && type == ERROR) throw new IOException(new String(buf, 0, len, StandardCharsets.UTF_8));
+            // The Pi started a new session (pilinkd restarted): this one is over.
+            if (ch == 0 && type == HELLO && len == 5 && new String(buf, 0, 5, StandardCharsets.US_ASCII).equals("reset")) {
+                throw new IOException(RESTARTED);
+            }
             Channel c = channels.get(ch);
             if (c == null) continue;
             if (type == DATA) {

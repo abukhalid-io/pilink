@@ -104,7 +104,17 @@ public final class RfbClient {
         while (true) {
             int type = in.readUnsignedByte();
             switch (type) {
-                case 0: readUpdate(l); requestUpdate(true); break;
+                case 0: {
+                    long t1 = System.nanoTime();
+                    long area = readUpdate(l);
+                    long t2 = System.nanoTime();
+                    if (area > 100_000 || ++stat % 100 == 0) {
+                        System.out.println("PiLink-stats update " + area + " px, wait " + (t1 - requested) / 1_000_000
+                                + " ms, read+decode " + (t2 - t1) / 1_000_000 + " ms");
+                    }
+                    requestUpdate(true);
+                    break;
+                }
                 case 1: in.skipBytes(3); in.skipBytes(in.readUnsignedShort() * 6); break; // colour map
                 case 2: break; // bell
                 case 3: in.skipBytes(3); in.skipBytes(in.readInt()); break; // clipboard
@@ -113,13 +123,18 @@ public final class RfbClient {
         }
     }
 
-    private void readUpdate(Listener l) throws IOException {
+    private long requested;
+    private int stat;
+
+    private long readUpdate(Listener l) throws IOException {
+        long area = 0;
         in.skipBytes(1);
         int rects = in.readUnsignedShort();
         for (int r = 0; r < rects; r++) {
             int x = in.readUnsignedShort(), y = in.readUnsignedShort();
             int w = in.readUnsignedShort(), h = in.readUnsignedShort();
             int enc = in.readInt();
+            area += (long) w * h;
             if (enc == ENC_RAW) {
                 readRaw(x, y, w, h);
             } else if (enc == ENC_ZRLE) {
@@ -135,6 +150,7 @@ public final class RfbClient {
             }
             l.onUpdate(x, y, w, h);
         }
+        return area;
     }
 
     private void readRaw(int x, int y, int w, int h) throws IOException {
@@ -249,6 +265,7 @@ public final class RfbClient {
     }
 
     public void requestUpdate(boolean incremental) throws IOException {
+        requested = System.nanoTime();
         synchronized (out) {
             out.writeByte(3);
             out.writeByte(incremental ? 1 : 0);

@@ -38,3 +38,10 @@
 - Bug 2 (0.5.2): with no monitor, labwc's headless output NOOP-1 reports power "off" and refuses to switch on, so wayvnc waits forever for a power-on event and sends a blank grey frame. This affects the system wayvnc too. Fix: `wayvnc-nopower.so` (LD_PRELOAD) hides zwlr_output_power_manager_v1 from PiLink's wayvnc. postinst compiles it with cc.
 - Verified on the real devices: the Pi desktop is shown on the tablet over USB. With the internet toggle on, the Pi's public IP became the tablet's (tablet on Wi‑Fi), with a 5 MB download at ~2.6 MB/s. The 4G path, mic, sensors and camera are not tested yet.
 
+## v0.6.0 (2026-12-04): toolbar at the bottom right, steadier USB link
+- Toolbar moved to the bottom right, with the menu button rightmost and the most-used buttons next to it (user's right thumb). It moves above the transparent keyboard when that is open.
+- USB sync: the app sends HELLO "sync:<nonce>". The Pi closes channels left by an earlier app and echoes it, and the app skips input until the echo, so a restarted app never reads half a frame. At the start of each USB session the Pi sends HELLO "reset". An app still connected from before ends its session and reopens the accessory by itself, so the cable no longer needs replugging after a pilinkd restart or upgrade.
+- InternetService close now shuts its sockets down, which frees port 7778. Reopening "internet" used to fail with "Address already in use".
+- The USB session starts only after Flutter's init, because the "connected" status was being overwritten by the idle message. USB polling went from 1 s to 0.25 s.
+- Measured on the real Pi and tablet: a full 1920×1129 frame takes about 70 ms waiting plus about 35–110 ms reading and decoding. After pilinkd restarts, the app is reconnected in about 1.4 s. Verified: fresh start, pilinkd restart and deb upgrade while connected, and reopening the app with internet on (it comes back on).
+
