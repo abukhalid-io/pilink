@@ -421,8 +421,55 @@ async function scanWifi() {
   if (r.ok) { S.wifi = r; beep('semi'); }
 }
 
-function Detail(title, pairs) {
-  return List(title, () => pairs.map(([k, v]) => ({ label: k, value: v == null ? '-' : String(v) })));
+function Detail(title, pairs, extraSoft) {
+  const rows = () => pairs.map(([k, v]) => ({ label: k, value: v == null ? '-' : String(v) }));
+  return extraSoft ? List(title, rows, { soft: () => [BACK, ...extraSoft] }) : List(title, rows);
+}
+
+// RSSI (dBm) -> a 5-bar strength reading, roughly matching a phone's own signal icon.
+function rssiBars(rssi) {
+  return rssi == null ? 0 : rssi >= -50 ? 5 : rssi >= -60 ? 4 : rssi >= -70 ? 3 : rssi >= -80 ? 2 : 1;
+}
+
+// A live RSSI "getting warmer/colder" tracker for one already-scanned WiFi network or
+// Bluetooth device, opened via the LACAK soft key on its Detail screen. `poll()` is called
+// right away and then every `ms`; it should update and return the latest rssi (or null if
+// the target isn't currently seen). `extraRow()` builds one more row, re-evaluated on every
+// render (so it can show live status like "Memindai...").
+function SignalTracker(label, poll, ms, extraRow) {
+  let rssi = null, lastRssi = null, timer = null;
+  const tick = async () => {
+    const r = await poll();
+    if (r != null) { lastRssi = rssi; rssi = r; }
+    dirty = true;
+  };
+  return List('Lacak: ' + label, () => [
+    { label: 'Sinyal', value: rssi == null ? 'Tidak terdeteksi' : rssi + ' dBm' },
+    { label: 'Kekuatan', value: '#'.repeat(rssiBars(rssi)) + '-'.repeat(5 - rssiBars(rssi)) },
+    { label: 'Arah', value: lastRssi == null || rssi == null ? '-' : rssi > lastRssi ? 'Mendekat' : rssi < lastRssi ? 'Menjauh' : 'Tetap' },
+    extraRow(),
+  ], {
+    enter() { rssi = null; lastRssi = null; tick(); timer = setInterval(tick, ms); },
+    leave() { clearInterval(timer); timer = null; },
+  });
+}
+
+function trackWifi(bssid, label) {
+  return SignalTracker(label, async () => {
+    const r = await cmd({ cmd: 'wifi', scan: true });
+    if (!r.ok) return null;
+    S.wifi = r;
+    const hit = (r.current && r.current.bssid === bssid) ? r.current : (r.networks || []).find(n => n.bssid === bssid);
+    return hit ? hit.rssi : null;
+  }, 4000, () => ({ label: 'Pindai ulang tiap', value: '~4 detik' }));
+}
+
+function trackBt(address, label) {
+  return SignalTracker(label, async () => {
+    if (!S.btScanning) await scanBt();
+    const d = S.bt[address];
+    return d ? d.rssi : null;
+  }, 1000, () => ({ label: 'Status', value: S.btScanning ? 'Memindai...' : 'Menunggu putaran berikutnya' }));
 }
 
 const Wifi = List('WiFi', () => {
@@ -433,12 +480,14 @@ const Wifi = List('WiFi', () => {
   if (w.current && w.current.ssid && w.current.ssid !== '<unknown ssid>') {
     const c = w.current;
     rows.push({ label: '> ' + c.ssid, value: c.rssi + ' dBm', act: () => open(Detail(c.ssid, [
-      ['Status', 'Tersambung'], ['BSSID', c.bssid], ['Sinyal', c.rssi + ' dBm'], ['Frekuensi', c.freq + ' MHz'], ['Kecepatan', c.mbps + ' Mbps']])) });
+      ['Status', 'Tersambung'], ['BSSID', c.bssid], ['Sinyal', c.rssi + ' dBm'], ['Frekuensi', c.freq + ' MHz'], ['Kecepatan', c.mbps + ' Mbps']],
+      [{ label: 'LACAK', fn: () => open(trackWifi(c.bssid, c.ssid)) }])) });
   }
   [...w.networks].sort((a, b) => b.rssi - a.rssi).forEach(n => rows.push({
     label: (n.ssid || '(tersembunyi)'), value: n.rssi + (n.freq > 4000 ? ' 5G' : ' 2G'),
     act: () => open(Detail(n.ssid || '(tersembunyi)', [
-      ['BSSID', n.bssid], ['Sinyal', n.rssi + ' dBm'], ['Frekuensi', n.freq + ' MHz'], ['Keamanan', n.secure ? 'Terkunci' : 'Terbuka']])),
+      ['BSSID', n.bssid], ['Sinyal', n.rssi + ' dBm'], ['Frekuensi', n.freq + ' MHz'], ['Keamanan', n.secure ? 'Terkunci' : 'Terbuka']],
+      [{ label: 'LACAK', fn: () => open(trackWifi(n.bssid, n.ssid || '(tersembunyi)')) }])),
   }));
   return rows.length ? rows : [{ label: 'Tidak ada jaringan' }];
 }, { enter: scanWifi, soft: () => [BACK, null, { label: 'PINDAI', fn: scanWifi }] });
@@ -452,10 +501,12 @@ async function scanBt() {
 const Bt = List('Bluetooth', () => {
   const rows = [{ label: S.btScanning ? 'Memindai...' : 'Pindai selesai', value: Object.keys(S.bt).length + ' alat' }];
   S.bonded.forEach(d => rows.push({ label: d.name || d.address, value: 'pasangan',
-    act: () => open(Detail(d.name || d.address, [['Alamat', d.address], ['Status', 'Sudah dipasangkan']])) }));
+    act: () => open(Detail(d.name || d.address, [['Alamat', d.address], ['Status', 'Sudah dipasangkan']],
+      [{ label: 'LACAK', fn: () => open(trackBt(d.address, d.name || d.address)) }])) }));
   Object.values(S.bt).sort((a, b) => (b.rssi || -200) - (a.rssi || -200)).forEach(d => rows.push({
     label: d.name || d.address, value: d.rssi == null ? '' : d.rssi + ' dBm',
-    act: () => open(Detail(d.name || d.address, [['Alamat', d.address], ['Sinyal', d.rssi + ' dBm'], ['Jenis', d.ble ? 'BLE' : 'Klasik']])),
+    act: () => open(Detail(d.name || d.address, [['Alamat', d.address], ['Sinyal', d.rssi + ' dBm'], ['Jenis', d.ble ? 'BLE' : 'Klasik']],
+      [{ label: 'LACAK', fn: () => open(trackBt(d.address, d.name || d.address)) }])),
   }));
   return rows;
 }, { enter: scanBt, soft: () => [BACK, null, { label: 'PINDAI', fn: scanBt }] });
