@@ -956,7 +956,7 @@ const AiChat = List('Chat AI', () => [], {
     // Dolphin kept small in the bottom-left, unframed, so the speech bubble above it gets
     // most of the screen.
     const fw = 132, fh = 80, fx = 4, fy = SOFT_Y - fh - 4;
-    const a = ANIMS.furippa1, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
+    const a = busy ? ANIMS.furippaTalk : ANIMS.furippa1, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
     let mouthX = fx + fw - 10, mouthY = fy + fh / 2;   // roughly where the mouth is once the image loads
     if (im.complete && im.naturalWidth) {
       const scale = Math.min((fw - 8) / im.naturalWidth, (fh - 8) / im.naturalHeight, 2.2);
@@ -1026,9 +1026,12 @@ const ANIMS = {   // frame order and rate from each animation's meta.txt
   laptop: { frames: 8, order: [0, 1, 2, 3, 4, 5, 6, 7], fps: 2 },
   // L1_Furippa1_128x64: a close-up, expressive dolphin face (checked several candidates —
   // L1_My_dude and L1_Waves turn out to be wide scenes with the dolphin small/distant,
-  // L1_Senpai isn't the dolphin at all) — used for the AI chat screen's speech-bubble companion
-  // instead of reusing sleep/books/laptop, since none of those three has its mouth open.
-  furippa1: { frames: 19, order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], fps: 2 },
+  // L1_Senpai isn't the dolphin at all). Only frames 0-9 are the close-up head — the dolphin
+  // "says" its own name (フリッパー) by opening its mouth wider each frame; frames 10-18 cut
+  // away to a wide swimming scene, which isn't wanted here. frame 0 alone (mouth closed) is the
+  // idle pose on the AI chat screen; furippaTalk below ping-pongs 0-9 as the talking/mouth-flap
+  // loop while the AI is answering.
+  furippa1: { frames: 19, order: [0], fps: 2 },
 };
 for (const [name, a] of Object.entries(ANIMS)) {
   a.img = [];
@@ -1038,6 +1041,7 @@ for (const [name, a] of Object.entries(ANIMS)) {
     a.img.push(im);
   }
 }
+ANIMS.furippaTalk = { img: ANIMS.furippa1.img, order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1], fps: 4 };
 
 function drawMascot() {
   const now = performance.now();
