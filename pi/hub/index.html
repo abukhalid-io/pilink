@@ -9,19 +9,19 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: transparent; color: #bbb; font: 13px system-ui, sans-serif; user-select: none; overflow: hidden; }
 body { display: grid; place-items: center; }
-#dev { position: relative; display: flex; align-items: center; gap: 28px; background: var(--body); border-radius: 44px; padding: 26px 34px; border: 1px solid var(--line); }
+#dev { position: relative; display: flex; align-items: stretch; gap: 28px; background: var(--body); border-radius: 44px; padding: 26px 34px; border: 1px solid var(--line); }
 #win { position: absolute; top: 14px; right: 24px; display: flex; gap: 12px; }
 #win button { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); cursor: pointer; font: bold 16px/22px system-ui; color: transparent; }
 #win:hover button { color: rgba(0,0,0,.6); }
 #min { background: #febc2e; }
 #close { background: #ff5f57; }
-#left { display: flex; flex-direction: column; gap: 14px; width: 110px; }
+#left { display: flex; flex-direction: column; justify-content: space-evenly; gap: 14px; width: 110px; }
 .led { display: flex; align-items: center; gap: 10px; letter-spacing: .08em; font-size: 12px; color: #8a8a8a; }
 .led i { width: 10px; height: 10px; border-radius: 50%; background: #444; }
 .led.on i { background: #3ddc6a; box-shadow: 0 0 6px #3ddc6a; }
 .led.on.warn i { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
 #helpbtn { margin-top: 12px; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: #ddd; font-size: 18px; cursor: pointer; }
-#mid { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
 #bezel { position: relative; background: #0c0c0c; padding: 12px; border-radius: 14px; }
 #lcd { display: block; width: calc(384px * var(--s)); height: calc(216px * var(--s)); image-rendering: pixelated; border-radius: 4px; touch-action: none; cursor: pointer; }
 #soft { display: flex; gap: 10px; }
@@ -36,7 +36,7 @@ body { display: grid; place-items: center; }
 #pad div { transition: background .08s, transform .08s; border-radius: 14px; }
 #pad div:active, #pad div.pressed { background: rgba(0,0,0,.18); transform: scale(.94); }
 #pad .ok:active, #pad .ok.pressed { background: #e8902f; transform: scale(.92); }
-#right { display: flex; flex-direction: column; align-items: center; gap: 22px; width: 240px; }
+#right { display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; gap: 22px; width: 240px; }
 #pad { position: relative; width: 220px; height: 220px; border-radius: 50%; background: var(--orange); }
 #pad div { position: absolute; display: grid; place-items: center; color: #3b1d00; font-size: 22px; cursor: pointer; }
 #pad .u { left: 70px; top: 0; width: 80px; height: 70px; }
