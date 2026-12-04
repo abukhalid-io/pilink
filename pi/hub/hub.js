@@ -85,6 +85,11 @@ function wrap(t, w) {
   return lines;
 }
 
+function boxOutline(x, y, w, h) {
+  g.fillRect(x, y, w, 1); g.fillRect(x, y + h - 1, w, 1);
+  g.fillRect(x, y, 1, h); g.fillRect(x + w - 1, y, 1, h);
+}
+
 function rr(x, y, w, h, r) {
   g.beginPath();
   g.roundRect(x, y, w, h, r);
@@ -266,6 +271,31 @@ const BACK = { label: 'KEMBALI', fn: () => press('back') };
 
 function List(title, rows, opts = {}) {
   return Object.assign({ title, rows, sel: 0, top: 0, soft: () => [BACK] }, opts);
+}
+
+// A popup of 2-4 side-by-side choices, slid between with left/right and confirmed with OK —
+// the pattern from Flipper One's own "Send:" screen (ref: @Flipper_RND satellite-demo Short,
+// 2026-12). `cb(value)` runs on confirm; Back cancels without calling it.
+function Picker(title, items, cb) {
+  return List(title, () => [], {
+    draw() {
+      const n = items.length, cw = 92, ch = 100, gap = 8;
+      const x0 = (W - (n * cw + (n - 1) * gap)) / 2, y0 = LIST_Y + 24;
+      items.forEach((it, i) => {
+        const x = x0 + i * (cw + gap), chosen = i === this.sel;
+        if (chosen) { boxOutline(x, y0, cw, ch); boxOutline(x + 2, y0 + 2, cw - 4, ch - 4); }
+        else boxOutline(x + 8, y0 + 14, cw - 16, ch - 28);
+        if (it.icon) icon(it.icon, x + cw / 2 - 5, y0 + (chosen ? 18 : 28));
+        wrap(it.label, cw - 14).forEach((l, li) => text(l, x + cw / 2, y0 + (chosen ? 56 : 58) + li * 16, 'center'));
+      });
+    },
+    key(k) {
+      if (k === 'left') { this.sel = this.sel > 0 ? this.sel - 1 : items.length - 1; return true; }
+      if (k === 'right') { this.sel = this.sel < items.length - 1 ? this.sel + 1 : 0; return true; }
+      if (k === 'ok') { pop(); cb(items[this.sel].value); return true; }
+      return false;
+    },
+  });
 }
 
 function toggleSoft(name) {
@@ -612,18 +642,20 @@ async function gpioRead(pin) {
 function pinRow(pin) { return (S.gpio || []).find(p => p.pin === pin) || {}; }
 
 function GpioPin(pin) {
-  return List('GPIO ' + pin, () => {
-    const row = pinRow(pin);
-    return [
-      { label: 'Mode', value: row.mode === 'out' ? 'OUTPUT' : row.mode === 'in' ? 'INPUT' : '-' },
-      { label: 'Nilai', value: row.value == null ? '-' : (row.value ? 'HIGH' : 'LOW') },
-      { label: 'PWM (duty)', value: row.pwm == null ? '-' : row.pwm + '%' },
-      { label: '◀ ▶ : ubah duty PWM (hanya output)' },
-    ];
-  }, {
+  return List('GPIO ' + pin, () => [], {
     gpioPin: pin,
+    draw() {
+      const row = pinRow(pin), p = dolphinPanel('gpio', 'GPIO ' + pin);
+      text('Mode: ' + (row.mode === 'out' ? 'OUTPUT' : row.mode === 'in' ? 'INPUT' : '-'), p.x, p.y);
+      text('Nilai: ' + (row.value == null ? '-' : (row.value ? 'HIGH' : 'LOW')), p.x, p.y + 16);
+      text('PWM: ' + (row.pwm == null ? '-' : row.pwm + '%'), p.x, p.y + 32);
+      wrap('◀ ▶ : ubah duty PWM (hanya output)', p.w).forEach((l, i) => text(l, p.x, p.y + 56 + i * 16));
+    },
     soft: () => [BACK,
-      { label: pinRow(pin).mode === 'out' ? 'JADI INPUT' : 'JADI OUTPUT', fn: () => setGpioMode(pin, pinRow(pin).mode === 'out' ? 'in' : 'out') },
+      { label: 'MODE', fn: () => open(Picker('Mode GPIO ' + pin, [
+        { label: 'INPUT', icon: 'gpio', value: 'in' },
+        { label: 'OUTPUT', icon: 'gpio', value: 'out' },
+      ], mode => setGpioMode(pin, mode))) },
       { label: 'TOGGLE', fn: () => { const row = pinRow(pin); if (row.mode === 'out') gpioWrite(pin, !row.value); else say('Jadikan output dulu'); } }],
     key(k) {
       if (k === 'left' || k === 'right') {
@@ -701,16 +733,24 @@ async function loadOnewire() {
   dirty = true;
 }
 
-const Onewire = List('1-Wire', () => {
-  const r = S.onewire;
-  if (!r) return [{ label: 'Membaca...' }];
-  if (!r.ok) return wrap(r.error, 290).map(label => ({ label }));
-  if (!r.devices.length) return [{ label: 'Tidak ada alat 1-Wire' }, { label: 'Tempelkan DS18B20 / iButton' }];
-  return r.devices.map(d => ({
-    label: d.family === '28' ? 'Suhu ' + d.id.slice(3) : 'iButton ' + d.id,
-    value: d.temp != null ? d.temp.toFixed(1) + '°C' : d.family,
-  }));
-}, { enter: loadOnewire, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadOnewire }] });
+const Onewire = List('1-Wire', () => [], {
+  enter: loadOnewire,
+  soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadOnewire }],
+  draw() {
+    const r = S.onewire, p = dolphinPanel('onewire', '1-Wire');
+    let y = p.y;
+    if (!r) { text('Membaca...', p.x, y); return; }
+    if (!r.ok) { wrap(r.error, p.w).forEach(l => { text(l, p.x, y); y += 16; }); return; }
+    if (!r.devices.length) { text('Tidak ada alat 1-Wire', p.x, y); text('Tempelkan DS18B20 / iButton', p.x, y + 16); return; }
+    r.devices.forEach(d => {
+      const label = d.family === '28' ? 'Suhu ' + d.id.slice(3) : 'iButton ' + d.id;
+      const value = d.temp != null ? d.temp.toFixed(1) + '°C' : d.family;
+      text(clip(label, p.w - 60), p.x, y);
+      text(value, p.x + p.w, y, 'right');
+      y += 16;
+    });
+  },
+});
 
 // -------------------------------------------------------------- Archive ---
 
@@ -728,10 +768,14 @@ function ArchiveFile(path) {
     { label: 'Path', value: path },
   ], {
     soft: () => [BACK, null, {
-      label: 'HAPUS', fn: async () => {
+      label: 'HAPUS', fn: () => open(Picker('Hapus file?', [
+        { label: 'Batal', value: false },
+        { label: 'Hapus', value: true },
+      ], async ok => {
+        if (!ok) return;
         try { await api('/api/archive', { delete: path }); } catch (e) { say('Hub: ' + e.message); return; }
         pop(); dirty = true; loadArchive();
-      },
+      })),
     }],
   });
 }
@@ -897,21 +941,13 @@ async function clearAiChat() {
 const AiChat = List('Chat AI', () => [], {
   tick: true,
   draw() {
-    // Drawn at its native 128x51 (no resampling, unlike the idle mascot's clean x2): a fractional
-    // scale turns this 1-bit art into noise, and there is width to spare at full size here.
-    const a = ANIMS.laptop, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
-    const mw = 128, mh = 51;
-    if (im.complete && im.naturalWidth) {
-      g.imageSmoothingEnabled = false;
-      g.drawImage(im, W - mw, LIST_Y + 2, mw, mh);
-    }
-    icon('chat', W - mw - 14, LIST_Y + 4);
-    const textW_ = W - mw - 20;
+    const p = dolphinPanel('chat', 'Obrolan AI');
+    if (!(S.aiChat || []).length) { text('Tekan KIRIM untuk mulai', p.x, p.y); return; }
     const lines = [];
-    (S.aiChat || []).slice(-8).forEach(m => wrap((m.role === 'user' ? 'Anda: ' : 'AI: ') + m.content, textW_).forEach(l => lines.push(l)));
-    let y = LIST_Y + 14;
-    lines.slice(-10).forEach(l => { text(l, 4, y); y += 16; });
-    if (!(S.aiChat || []).length) text('Tekan KIRIM untuk mulai', 4, LIST_Y + 14);
+    S.aiChat.slice(-8).forEach(m => wrap((m.role === 'user' ? 'Anda: ' : 'AI: ') + m.content, p.w).forEach(l => lines.push(l)));
+    const maxLines = Math.floor((p.bottom - p.y) / 16);
+    let y = p.y;
+    lines.slice(-maxLines).forEach(l => { text(l, p.x, y); y += 16; });
   },
   enter: loadAiChat,
   soft: () => [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'BERSIHKAN', fn: clearAiChat }],
@@ -983,6 +1019,30 @@ function drawMascot() {
     g.drawImage(im, (W - w) >> 1, LIST_Y + 4 + ((160 - h) >> 1), w, h);
   }
   text(!S.connected ? 'Menunggu tablet...' : 'Tekan apa saja untuk ke menu', W >> 1, 194, 'center');
+}
+
+// A dolphin at the left, a bordered titled panel at the right — the layout on the Flipper One's
+// own screen (ref: @flipper_net Wi-Fi-scan Short, 2026-12), reused here for scan/read results.
+// Draws the frame and header; returns where the caller's own body text goes.
+function dolphinPanel(headerIcon, headerTitle) {
+  const dw = 150;
+  const now = performance.now();
+  const name = !S.connected ? 'sleep' : Math.floor(now / 20000) % 2 ? 'laptop' : 'books';
+  const a = ANIMS[name], im = a.img[a.order[Math.floor(now * a.fps / 1000) % a.order.length]];
+  if (im.complete && im.naturalWidth) {
+    const scale = Math.min((dw - 8) / im.naturalWidth, (SOFT_Y - LIST_Y - 8) / im.naturalHeight, 2.2);
+    const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
+    g.imageSmoothingEnabled = false;
+    g.drawImage(im, 4 + ((dw - 8 - w) >> 1), LIST_Y + 4 + ((SOFT_Y - LIST_Y - 8 - h) >> 1), w, h);
+  }
+  const px = dw + 6, pw = W - px - 4, py = LIST_Y, ph = SOFT_Y - LIST_Y;
+  boxOutline(px, py, pw, ph);
+  g.fillRect(px + 1, py + 1, pw - 2, 16);
+  g.fillStyle = PAPER;
+  if (headerIcon) icon(headerIcon, px + 5, py + 4);
+  text(clip(headerTitle, pw - (headerIcon ? 26 : 10)), px + (headerIcon ? 18 : 6), py + 13);
+  g.fillStyle = INK;
+  return { x: px + 6, y: py + 32, w: pw - 12, bottom: py + ph - 4 };
 }
 
 // ------------------------------------------------------------- rendering ---
