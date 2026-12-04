@@ -15,7 +15,9 @@ Infrared: put remote files in Flipper's .ir format (for example from the communi
 in ~/PiLink/ir/. Supported: raw signals and the NEC, NECext, Samsung32, SIRC and RC5 protocols.
 """
 import array
+import ast
 import glob
+import ipaddress
 import json
 import math
 import os
@@ -496,10 +498,12 @@ def onewire_list():
 SKILL_PROMPT = (
     "Kamu juga bisa menulis skrip otomasi untuk Raspberry Pi yang tersambung ke tablet ini. Kalau "
     "user memintamu mengotomasi atau mengendalikan perangkat (GPIO, sensor 1-Wire, UART, sensor "
-    "tablet, WiFi/Bluetooth, kamera, mikrofon, NFC, inframerah), balas HANYA dengan satu blok kode:\n"
+    "tablet, WiFi/Bluetooth, kamera, mikrofon, NFC, inframerah) atau butuh info dari internet, balas "
+    "HANYA dengan satu blok kode:\n"
     "```pilink-skill\n# <nama singkat skill, satu baris>\n<kode python>\n```\n"
-    "tanpa penjelasan lain di luar blok itu. Kode hanya boleh memakai objek `pi` yang sudah tersedia, "
-    "tanpa import apa pun (tidak ada modul lain yang bisa diakses). Fungsi yang ada di `pi`:\n"
+    "tanpa penjelasan lain di luar blok itu. Kode HANYA boleh memakai fungsi `pi.*` yang disebutkan "
+    "di bawah ini — JANGAN memanggil fungsi pi.* lain yang tidak ada di daftar ini, dan JANGAN "
+    "memakai `import` apa pun (tidak ada modul lain yang bisa diakses). Fungsi yang ada di `pi`:\n"
     "  pi.gpio_mode(pin, 'in'|'out'); pi.gpio_write(pin, True/False); pi.gpio_read(pin); "
     "pi.gpio_pwm(pin, duty_persen)\n"
     "  pi.onewire() -> daftar sensor 1-Wire [{id, family, temp}]\n"
@@ -511,9 +515,16 @@ SKILL_PROMPT = (
     "  pi.ir_send(file, index) -> kirim sinyal inframerah dari file .ir yang sudah ada\n"
     "  pi.camera_ready() -> True kalau kamera tablet sedang mengirim gambar\n"
     "  pi.mic_level() -> level suara terakhir dalam dB, atau None\n"
+    "  pi.http_get(url, timeout=10) -> isi teks dari URL http/https publik, buat ambil info dari "
+    "internet kalau dibutuhkan (cuaca, harga, dll); alamat jaringan lokal/privat ditolak\n"
     "  pi.sleep(detik) -> jeda (maksimum 30 detik per panggilan)\n"
     "  print(...) untuk menulis ke log hasil\n"
-    "Untuk obrolan biasa (bukan permintaan otomasi), balas seperti biasa tanpa blok kode."
+    "Contoh (permintaan: \"kedipkan relay di pin 17\"):\n"
+    "```pilink-skill\n# Kedip Relay\npi.gpio_write(17, True)\npi.sleep(1)\npi.gpio_write(17, False)\n"
+    "print(\"relay dikedipkan\")\n```\n"
+    "Contoh (permintaan: \"cek suhu semua sensor 1-Wire\"):\n"
+    "```pilink-skill\n# Cek Suhu\nfor s in pi.onewire():\n    print(s['id'], s['temp'], 'C')\n```\n"
+    "Untuk obrolan biasa (bukan permintaan otomasi/info internet), balas seperti biasa tanpa blok kode."
 )
 SKILL_SYS_MSG = {"role": "system", "content": SKILL_PROMPT}
 
@@ -686,11 +697,47 @@ class PiApi:
     def sleep(self, seconds):
         time.sleep(max(0, min(float(seconds), 30)))
 
+    def http_get(self, url, timeout=10):
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError("hanya URL http/https yang diizinkan")
+        try:
+            ip = socket.gethostbyname(parsed.hostname)
+        except OSError:
+            raise ValueError("tidak bisa resolve host: %s" % parsed.hostname)
+        addr = ipaddress.ip_address(ip)
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
+            raise ValueError("akses ke alamat jaringan lokal/privat tidak diizinkan")
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.read(200_000).decode("utf-8", "replace")
+
+
+def validate_skill(code):
+    """Pre-execution guardrail: rejects a syntactically broken or hallucinated skill before any
+    of its pi.* calls can run, so a script that invents a non-existent method can't leave
+    hardware half-toggled partway through. Only checks `import` and unknown `pi.*` calls -
+    anything else still fails safely at runtime inside the empty-`__builtins__` sandbox below."""
+    try:
+        tree = ast.parse(code, "<skill>", "exec")
+    except SyntaxError as e:
+        return "Sintaks salah: %s" % e
+    allowed = {n for n in dir(PiApi) if not n.startswith("_")}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            return "Skrip memakai import, padahal tidak ada modul lain yang bisa diakses"
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                and node.value.id == "pi" and node.attr not in allowed:
+            return "Skrip memanggil pi.%s yang tidak ada" % node.attr
+    return None
+
 
 def run_skill(code, piapi, timeout=60):
     """Runs an AI-authored skill with no builtins except `pi` and `print`, capturing stdout.
     A script that doesn't finish within `timeout` is reported as timed out; the thread itself
     is left running (everything it can call is already time-bounded on its own)."""
+    err = validate_skill(code)
+    if err:
+        return {"ok": False, "error": err}
     import io
     out = io.StringIO()
     result = {}
