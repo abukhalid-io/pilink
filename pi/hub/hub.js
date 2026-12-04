@@ -99,6 +99,14 @@ function speechBubble(x, y, w, h, ax, ay, bx, by, tx, ty) {
   g.beginPath(); g.roundRect(x + 2, y + 2, w - 4, h - 4, 8); g.fill();
   g.fillStyle = INK;
   g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(tx, ty); g.closePath(); g.fill();
+  // Hollow the tail out to a thin outline (white inside), matching the bubble's own border,
+  // instead of a solid black wedge.
+  const cx = (ax + bx + tx) / 3, cy = (ay + by + ty) / 3;
+  const shrink = (px, py) => { const dx = cx - px, dy = cy - py, d = Math.hypot(dx, dy) || 1; return [px + dx * 2 / d, py + dy * 2 / d]; };
+  const [iax, iay] = shrink(ax, ay), [ibx, iby] = shrink(bx, by), [itx, ity] = shrink(tx, ty);
+  g.fillStyle = PAPER;
+  g.beginPath(); g.moveTo(iax, iay); g.lineTo(ibx, iby); g.lineTo(itx, ity); g.closePath(); g.fill();
+  g.fillStyle = INK;
 }
 
 
