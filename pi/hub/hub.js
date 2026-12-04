@@ -90,6 +90,16 @@ function boxOutline(x, y, w, h) {
   g.fillRect(x, y, 1, h); g.fillRect(x + w - 1, y, 1, h);
 }
 
+// A comic-style speech bubble: white interior, thin black border, a small tail pointing
+// toward (tx, ty) (e.g. the dolphin's mouth).
+function speechBubble(x, y, w, h, tx, ty) {
+  g.beginPath(); g.roundRect(x, y, w, h, 10); g.fill();
+  g.fillStyle = PAPER;
+  g.beginPath(); g.roundRect(x + 2, y + 2, w - 4, h - 4, 8); g.fill();
+  g.fillStyle = INK;
+  g.beginPath(); g.moveTo(x + 3, y + h - 36); g.lineTo(x + 3, y + h - 16); g.lineTo(tx, ty); g.closePath(); g.fill();
+}
+
 function rr(x, y, w, h, r) {
   g.beginPath();
   g.roundRect(x, y, w, h, r);
@@ -941,13 +951,24 @@ async function clearAiChat() {
 const AiChat = List('Chat AI', () => [], {
   tick: true,
   draw() {
-    const p = dolphinPanel('chat', 'Obrolan AI');
-    if (!(S.aiChat || []).length) { text('Tekan KIRIM untuk mulai', p.x, p.y); return; }
-    const lines = [];
-    S.aiChat.slice(-8).forEach(m => wrap((m.role === 'user' ? 'Anda: ' : 'AI: ') + m.content, p.w).forEach(l => lines.push(l)));
-    const maxLines = Math.floor((p.bottom - p.y) / 16);
-    let y = p.y;
-    lines.slice(-maxLines).forEach(l => { text(l, p.x, y); y += 16; });
+    const dw = 150;
+    const a = ANIMS.furippa1, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
+    let mouthX = 110, mouthY = 120;   // falls back to roughly where the mouth is once the image loads
+    if (im.complete && im.naturalWidth) {
+      const scale = Math.min((dw - 8) / im.naturalWidth, (SOFT_Y - LIST_Y - 8) / im.naturalHeight, 2.2);
+      const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
+      const ix = 4 + ((dw - 8 - w) >> 1), iy = LIST_Y + 4 + ((SOFT_Y - LIST_Y - 8 - h) >> 1);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(im, ix, iy, w, h);
+      mouthX = ix + w * 0.8; mouthY = iy + h * 0.68;
+    }
+    const bx = dw + 10, by = LIST_Y + 10, bw = W - bx - 6, bh = SOFT_Y - LIST_Y - 20;
+    speechBubble(bx, by, bw, bh, mouthX, mouthY);
+    const last = (S.aiChat || [])[(S.aiChat || []).length - 1];
+    const msg = last ? (last.role === 'user' ? 'Anda: ' : '') + last.content : 'Tekan KIRIM untuk mulai ngobrol';
+    const maxLines = Math.floor((bh - 20) / 16);
+    let y = by + 20;
+    wrap(msg, bw - 24).slice(0, maxLines).forEach(l => { text(l, bx + 14, y); y += 16; });
   },
   enter: loadAiChat,
   soft: () => [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'BERSIHKAN', fn: clearAiChat }],
@@ -999,6 +1020,11 @@ const ANIMS = {   // frame order and rate from each animation's meta.txt
   sleep: { frames: 4, order: [0, 1, 0, 1, 0, 1, 2, 3, 2, 3], fps: 2 },
   books: { frames: 9, order: [0, 1, 0, 2, 3, 3, 4, 0, 1, 5, 6, 1, 1, 7, 8], fps: 2 },
   laptop: { frames: 8, order: [0, 1, 2, 3, 4, 5, 6, 7], fps: 2 },
+  // L1_Furippa1_128x64: a close-up, expressive dolphin face (checked several candidates —
+  // L1_My_dude and L1_Waves turn out to be wide scenes with the dolphin small/distant,
+  // L1_Senpai isn't the dolphin at all) — used for the AI chat screen's speech-bubble companion
+  // instead of reusing sleep/books/laptop, since none of those three has its mouth open.
+  furippa1: { frames: 19, order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], fps: 2 },
 };
 for (const [name, a] of Object.entries(ANIMS)) {
   a.img = [];

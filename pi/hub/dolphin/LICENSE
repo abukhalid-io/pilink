@@ -1,6 +1,6 @@
-The dolphin animation frames in this folder (sleep-*, books-*, laptop-*.png) are copied
-unchanged from the Flipper Zero firmware, assets/dolphin/external/L1_Sleep_128x64,
-L1_Read_books_128x64 and L1_Laptop_128x51:
+The dolphin animation frames in this folder (sleep-*, books-*, laptop-*, furippa1-*.png) are
+copied unchanged from the Flipper Zero firmware, assets/dolphin/external/L1_Sleep_128x64,
+L1_Read_books_128x64, L1_Laptop_128x51 and L1_Furippa1_128x64:
 https://github.com/flipperdevices/flipperzero-firmware
 Copyright Flipper Devices Inc. They are licensed under the GNU General Public License
 version 3, reproduced below. PiLink is not made by or affiliated with Flipper Devices;
