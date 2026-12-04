@@ -208,7 +208,7 @@ class _KeyButtonState extends State<_KeyButton> {
     final fill = _down
         ? Colors.white.withValues(alpha: 0.5)
         : widget.active
-            ? Colors.amber.withValues(alpha: 0.6)
+            ? const Color(0xFFFF8200).withValues(alpha: 0.75)
             : Colors.white.withValues(alpha: 0.12);
     return Listener(
       onPointerDown: (_) => _start(),

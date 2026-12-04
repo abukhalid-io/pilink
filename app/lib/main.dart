@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'flipper.dart';
 import 'keyboard_overlay.dart';
 import 'keysyms.dart';
 import 'pilink.dart';
@@ -21,9 +22,7 @@ class PiLinkApp extends StatelessWidget {
     return MaterialApp(
       title: 'PiLink',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFC51A4A), brightness: Brightness.dark),
-      ),
+      theme: flipperTheme(),
       home: const RemotePage(),
     );
   }
@@ -112,24 +111,25 @@ class _RemotePageState extends State<RemotePage> {
                   builder: (context, text, _) => text == null
                       ? const SizedBox()
                       : Container(
-                          color: Colors.black.withValues(alpha: 0.7),
+                          color: Colors.black.withValues(alpha: 0.85),
                           alignment: Alignment.center,
-                          padding: const EdgeInsets.all(48),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                text,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.white, fontSize: 20),
-                              ),
-                              const SizedBox(height: 24),
-                              FilledButton.icon(
-                                icon: const Icon(Icons.wifi_find),
-                                label: const Text('Cari Pi (Wi‑Fi / Tailscale)'),
-                                onPressed: _netDialog,
-                              ),
-                            ],
+                          padding: const EdgeInsets.all(32),
+                          child: LcdCard(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SleepingDolphin(),
+                                const SizedBox(height: 12),
+                                Text(text),
+                                const SizedBox(height: 16),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(backgroundColor: fInk, foregroundColor: fOrange),
+                                  icon: const Icon(Icons.wifi_find),
+                                  label: const Text('Cari Pi (Wi‑Fi / Tailscale)', style: TextStyle(fontSize: 18)),
+                                  onPressed: _netDialog,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                 ),
@@ -172,7 +172,12 @@ class _RemotePageState extends State<RemotePage> {
     return ValueListenableBuilder<Map<String, bool>>(
       valueListenable: _link.features,
       builder: (context, f, _) => Container(
-        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(24)),
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: fPanel.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: fOrange, width: 2),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -327,8 +332,10 @@ class _RemotePageState extends State<RemotePage> {
   }
 
   Widget _btn(IconData icon, String tip, bool on, VoidCallback onTap) {
+    // Like the hub's selected row: an active button is inverted, orange with a dark icon.
     return IconButton(
-      icon: Icon(icon, color: on ? Colors.amber : Colors.white),
+      icon: Icon(icon, color: on ? fInk : fOrange),
+      style: IconButton.styleFrom(backgroundColor: on ? fOrange : Colors.transparent),
       tooltip: tip,
       onPressed: onTap,
     );

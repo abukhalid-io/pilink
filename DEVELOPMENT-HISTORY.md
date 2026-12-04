@@ -58,3 +58,14 @@
 - Infrared plays Flipper-format .ir files (raw, NEC, NECext, Samsung32, SIRC, RC5), so files from the community IRDB can be used on phones with an IR blaster.
 - Verified on the real Pi 5 and Galaxy Tab A (SM-P205): hub autostart, info, WiFi scan, cell info (no SIM in the tablet), GPS (network fix indoors), camera preview dithered to 1 bit, sensors with the level, the mic level meter, NFC correctly reported as missing. e2e tests were added for the hub routing and the IR encoders.
 - Not verified on hardware: a Bluetooth scan (the tablet's Bluetooth was off), NFC, IR (the tablet has neither), GNSS satellite counts outdoors, and the 4G path.
+
+## v0.7.1 (2026-12-04): hub redesigned as a Flipper-style gadget; speaker control; Flipper-themed app
+- The user found the Tk hub ugly and asked for a Flipper-like desktop design usable by keyboard, mouse and touch. The hub is now a small Python HTTP server (`pilink-hub`, API behind a per-run token) plus a canvas page (`pi/hub/`): a 384×216 one-bit orange LCD with D-pad, back button, five soft keys, status LEDs and a help overlay.
+- First shown in a Brave app window; the user asked for plain Python instead, so it is a GTK + WebKit2 4.1 window (already on Pi OS). On the Pi 5 WebKitGTK's GPU paths drew garbage, so DMABUF and compositing are off. labwc forces a title bar on native Wayland windows, so the window runs through XWayland and has no frame; the page draws minimize/close and asks GTK to move or resize the window.
+- Fonts: Born2bSporty looked too bold to the user; Unifont (from Pi OS) is used. Through XWayland its glyphs landed half a pixel off and broke up after the 1-bit threshold, so text is drawn on its own layer and the page picks the sub-pixel offset that gives the sharpest glyphs at startup.
+- The user asked for the Flipper Zero dolphin from its GitHub repo: three animations (sleep, read books, laptop) are copied unchanged from flipperzero-firmware with their GPL-3.0 licence and credit. Flipper's notification tunes (success, semi-success, error from notification_messages.c) are played as square waves through Web Audio.
+- Speaker: new `volume` device command (media stream level), a Speaker screen and a SPEAKER LED.
+- The Android app takes the same theme: Flipper orange on black, a Latin subset of Unifont, inverted active toolbar buttons, an LCD card with the sleeping dolphin when not connected.
+- Verified on the real Pi 5 and Galaxy Tab A: the hub window without a frame and with thin text, keyboard, mouse click/wheel/drag and soft keys (through `--serve` and an SSH tunnel), WiFi and cell screens with live data, the dolphin animations, the success tune (oscillator frequencies checked), the volume command, the themed toolbar on the tablet.
+- Not verified: dragging, minimizing and closing the window (no input injection on the Pi), hearing the tunes on the tablet speaker, the disconnected dolphin screens in the hub and the app, the Camera and Mic screens at the new size.
+

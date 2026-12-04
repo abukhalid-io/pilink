@@ -1,0 +1,9 @@
+assets/fonts/unifont.otf is a Latin subset of GNU Unifont (https://unifoundry.com/unifont/),
+copyright Roman Czyborra, Paul Hardy and the other Unifont contributors. GNU Unifont is
+dual-licensed under the SIL Open Font License 1.1 and the GNU GPL version 2 or later with the
+GNU font embedding exception.
+
+assets/dolphin/sleep-*.png are frames of the L1_Sleep_128x64 animation from the Flipper Zero
+firmware (https://github.com/flipperdevices/flipperzero-firmware), copyright Flipper Devices Inc.,
+GNU GPL version 3 (full text in pi/hub/dolphin/LICENSE). PiLink is not made by or affiliated
+with Flipper Devices.

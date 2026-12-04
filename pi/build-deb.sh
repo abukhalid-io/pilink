@@ -3,7 +3,7 @@
 #   sh build-deb.sh
 set -e
 cd "$(dirname "$0")"
-VERSION=0.7.0
+VERSION=0.7.1
 OUT=build/pilink_${VERSION}_all.deb
 
 R=$(mktemp -d)   # outside the source tree, so file modes are kept even on a Windows/WSL drive
@@ -15,6 +15,8 @@ install -D -m 644 wayvnc-nopower.c "$R/usr/lib/pilink/wayvnc-nopower.c"
 install -D -m 755 pilink-sensors "$R/usr/bin/pilink-sensors"
 install -D -m 755 pilink-hub "$R/usr/bin/pilink-hub"
 install -D -m 644 pilink-hub.desktop "$R/usr/share/applications/pilink-hub.desktop"
+for f in index.html hub.js; do install -D -m 644 "hub/$f" "$R/usr/share/pilink/hub/$f"; done
+for f in hub/dolphin/*.png hub/dolphin/LICENSE; do install -D -m 644 "$f" "$R/usr/share/pilink/$f"; done
 install -D -m 644 pilink.service "$R/lib/systemd/system/pilink.service"
 install -D -m 644 pilink.conf "$R/usr/share/pilink/pilink.conf"
 install -D -m 644 wayvnc.conf "$R/etc/pilink/wayvnc.conf"

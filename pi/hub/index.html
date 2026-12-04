@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiLink Hub</title>
+<style>
+:root { --s: 5; --orange: #ff8200; --body: #2b2b2b; --panel: #1f1f1f; --line: #3a3a3a; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: transparent; color: #bbb; font: 13px system-ui, sans-serif; user-select: none; overflow: hidden; }
+body { display: grid; place-items: center; }
+#dev { position: relative; display: flex; align-items: center; gap: 28px; background: var(--body); border-radius: 44px; padding: 26px 34px; border: 1px solid var(--line); }
+#win { position: absolute; top: 14px; right: 24px; display: flex; gap: 12px; }
+#win button { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); cursor: pointer; font: bold 16px/22px system-ui; color: transparent; }
+#win:hover button { color: rgba(0,0,0,.6); }
+#min { background: #febc2e; }
+#close { background: #ff5f57; }
+#left { display: flex; flex-direction: column; gap: 14px; width: 110px; }
+.led { display: flex; align-items: center; gap: 10px; letter-spacing: .08em; font-size: 12px; color: #8a8a8a; }
+.led i { width: 10px; height: 10px; border-radius: 50%; background: #444; }
+.led.on i { background: #3ddc6a; box-shadow: 0 0 6px #3ddc6a; }
+.led.on.warn i { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
+#helpbtn { margin-top: 12px; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: #ddd; font-size: 18px; cursor: pointer; }
+#mid { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#bezel { background: #0c0c0c; padding: 12px; border-radius: 14px; }
+#lcd { display: block; width: calc(384px * var(--s)); height: calc(216px * var(--s)); image-rendering: pixelated; border-radius: 4px; touch-action: none; cursor: pointer; }
+#soft { display: flex; gap: 10px; }
+#soft button { width: calc(384px * var(--s) / 5 - 8px); height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: #9a9a9a; font-size: 12px; letter-spacing: .08em; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+#soft button b { color: #e8e8e8; font-weight: 600; font-size: 13px; }
+/* Pressed look for every button, by mouse/touch (:active) or keyboard (.pressed, set by hub.js). */
+#soft button, #back, #helpbtn, #win button { transition: transform .08s, filter .08s, box-shadow .08s; }
+#soft button:active, #soft button.pressed, #helpbtn:active, #helpbtn.pressed { transform: translateY(2px) scale(.97); background: #151515; box-shadow: inset 0 2px 6px rgba(0,0,0,.6); }
+#back:active, #back.pressed { transform: scale(.92); filter: brightness(.82); }
+#win button:active { transform: scale(.85); filter: brightness(.8); }
+#pad { transition: transform .08s; }
+#pad div { transition: background .08s, transform .08s; border-radius: 14px; }
+#pad div:active, #pad div.pressed { background: rgba(0,0,0,.18); transform: scale(.94); }
+#pad .ok:active, #pad .ok.pressed { background: #e8902f; transform: scale(.92); }
+#right { display: flex; flex-direction: column; align-items: center; gap: 22px; width: 240px; }
+#pad { position: relative; width: 220px; height: 220px; border-radius: 50%; background: var(--orange); }
+#pad div { position: absolute; display: grid; place-items: center; color: #3b1d00; font-size: 22px; cursor: pointer; }
+#pad .u { left: 70px; top: 0; width: 80px; height: 70px; }
+#pad .d { left: 70px; bottom: 0; width: 80px; height: 70px; }
+#pad .l { top: 70px; left: 0; width: 70px; height: 80px; }
+#pad .r { top: 70px; right: 0; width: 70px; height: 80px; }
+#pad .ok { left: 70px; top: 70px; width: 80px; height: 80px; border-radius: 50%; background: #ffa33f; font-size: 15px; font-weight: 700; }
+#back { align-self: flex-end; width: 74px; height: 74px; border-radius: 50%; border: none; background: var(--orange); color: #3b1d00; font-size: 30px; cursor: pointer; }
+#help { position: absolute; inset: 0; background: rgba(0,0,0,.82); display: none; place-items: center; }
+#help.show { display: grid; }
+#help div { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 24px 32px; color: #ddd; font-size: 15px; line-height: 2; }
+#help kbd { display: inline-block; min-width: 34px; text-align: center; border: 1px solid #555; border-radius: 6px; padding: 0 8px; margin-right: 8px; background: #2a2a2a; font: 13px system-ui; }
+</style>
+</head>
+<body>
+<div id="dev">
+  <div id="win"><button id="min" title="Kecilkan">&minus;</button><button id="close" title="Tutup">&times;</button></div>
+  <div id="left">
+    <div class="led" id="led-link"><i></i>TABLET</div>
+    <div class="led" id="led-net"><i></i>INTERNET</div>
+    <div class="led" id="led-mic"><i></i>MIC</div>
+    <div class="led" id="led-cam"><i></i>KAMERA</div>
+    <div class="led" id="led-spk"><i></i>SPEAKER</div>
+    <button id="helpbtn" title="Tampilkan kontrol (H)">?</button>
+  </div>
+  <div id="mid">
+    <div id="bezel"><canvas id="lcd" width="384" height="216"></canvas></div>
+    <div id="soft"></div>
+  </div>
+  <div id="right">
+    <div id="pad">
+      <div class="u" data-k="up">▲</div><div class="d" data-k="down">▼</div>
+      <div class="l" data-k="left">◀</div><div class="r" data-k="right">▶</div>
+      <div class="ok" data-k="ok">OK</div>
+    </div>
+    <button id="back" title="Kembali (Backspace)">↶</button>
+  </div>
+</div>
+<div id="help"><div>
+  <kbd>↑ ↓ ← →</kbd>D-pad<br>
+  <kbd>Enter</kbd>OK<br>
+  <kbd>Backspace</kbd><kbd>Esc</kbd>kembali<br>
+  <kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>V</kbd><kbd>B</kbd>lima tombol di bawah layar<br>
+  <kbd>Tab</kbd>menu utama<br>
+  <kbd>H</kbd>tampilkan / tutup bantuan ini<br>
+  Mouse / sentuh: ketuk baris untuk memilih, ketuk lagi untuk membuka, geser untuk menggulir.
+</div></div>
+<script src="hub.js"></script>
+</body>
+</html>

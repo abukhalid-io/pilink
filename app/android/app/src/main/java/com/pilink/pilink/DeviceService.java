@@ -16,6 +16,7 @@ import android.hardware.ConsumerIrManager;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.location.GnssStatus;
+import android.media.AudioManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -162,6 +163,7 @@ final class DeviceService implements Link.Channel {
             case "bt_scan": return btScan(req.optInt("seconds", 10), res);
             case "nfc": return nfc(req.optBoolean("on", true));
             case "ir": return ir(req.getInt("freq"), req.getJSONArray("pattern"));
+            case "volume": return volume(req, res);
             default: return "perintah tidak dikenal: " + cmd;
         }
     }
@@ -496,6 +498,20 @@ final class DeviceService implements Link.Channel {
         int[] p = new int[pattern.length()];
         for (int i = 0; i < p.length; i++) p[i] = pattern.getInt(i);
         ir.transmit(freq, p);
+        return null;
+    }
+
+    // ---- speaker volume (media stream, which carries the Pi's sound)
+
+    private String volume(JSONObject req, JSONObject res) throws JSONException {
+        AudioManager am = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int level = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (req.has("level")) level = req.getInt("level");
+        else if (req.has("step")) level += req.getInt("step");
+        level = Math.max(0, Math.min(max, level));
+        if (req.has("level") || req.has("step")) am.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0);
+        res.put("level", am.getStreamVolume(AudioManager.STREAM_MUSIC)).put("max", max);
         return null;
     }
 

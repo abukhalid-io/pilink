@@ -126,7 +126,11 @@ Nyalakan tombol kamera. Di Pi muncul webcam `/dev/video42` bernama "Tablet Camer
 
 ### PiLink Hub (panel gaya piksel di Pi)
 
-Saat tablet tersambung, Pi membuka **PiLink Hub**: panel oranye-hitam bergaya LCD piksel dengan D-pad. Bisa juga dibuka dari menu aplikasi Pi (Sistem → PiLink Hub) atau perintah `pilink-hub`. Kendali: panah, Enter = OK, Esc/Backspace = kembali; klik/ketuk dari tablet juga bisa.
+Saat tablet tersambung, Pi membuka **PiLink Hub**: jendela tanpa bingkai berbentuk gadget bergaya Flipper, dengan layar LCD oranye 384×216 (font Unifont), D-pad, tombol kembali, dan lima tombol di bawah layar. Jendelanya Python (GTK + WebKit), bukan browser. Bisa juga dibuka dari menu aplikasi Pi (Sistem → PiLink Hub) atau perintah `pilink-hub`. Geser jendela dengan menyeret bodinya; tombol kuning/merah di kanan atas = kecilkan/tutup.
+
+Kendali: panah, Enter = OK, Backspace/Esc = kembali, Z X C V B = lima tombol bawah, Tab = menu utama, H = bantuan. Mouse (klik pilih, klik lagi buka, roda gulir) dan sentuhan dari tablet (ketuk, geser untuk menggulir) juga bisa. Setiap tombol tampak tertekan, termasuk saat dipencet dari keyboard. Lampu di kiri menyala saat aktif: TABLET, INTERNET, MIC, KAMERA, SPEAKER.
+
+Kalau menu utama didiamkan 8 detik, lumba-lumba Flipper Zero muncul (membaca buku / main laptop, tidur saat tablet terputus). Hub juga membunyikan nada notifikasi Flipper (sukses, setengah sukses, galat) lewat output suara Pi; matikan di Pengaturan.
 
 | Menu | Isi |
 |---|---|
@@ -139,15 +143,18 @@ Saat tablet tersambung, Pi membuka **PiLink Hub**: panel oranye-hitam bergaya LC
 | NFC | UID, tipe, dan isi NDEF kartu yang ditempel (kalau tablet punya NFC) |
 | Inframerah | kirim sinyal remote dari file `.ir` format Flipper di `~/PiLink/ir/` (raw, NEC, NECext, Samsung32, SIRC, RC5), kalau HP punya IR blaster |
 | Sensor | semua nilai sensor + waterpass dari akselerometer |
-| Internet, Suara Pi | nyala/mati |
-| Pengaturan | semua fitur di atas + buka hub otomatis atau tidak |
+| Speaker | speaker tablet nyala/mati, volume tablet (◀ ▶ atau X/C), uji bunyi |
+| Internet | nyala/mati |
+| Pengaturan | semua fitur di atas, buka hub otomatis, suara hub |
 | Info Tablet | model, Android, baterai, hardware yang ada |
 
 Fitur yang tidak ada di tablet ditampilkan "tidak ada". Izin lokasi, telepon, dan Bluetooth diminta di tablet saat pertama dipakai.
 
 Program lain di Pi juga bisa memakai tablet lewat `/run/pilink/device.sock` (baris JSON, misalnya `{"id": 1, "cmd": "wifi", "scan": true}`).
 
-Ikon dan gaya tampilan dibuat sendiri untuk PiLink. Aset resmi Flipper (firmware dan dokumentasi Flipper Devices) berlisensi GPL-3.0, sedangkan PiLink MIT, jadi tidak disalin.
+Ikon dan tata letak dibuat sendiri untuk PiLink. Animasi lumba-lumba (`pi/hub/dolphin/`, juga di APK) disalin tanpa diubah dari [firmware Flipper Zero](https://github.com/flipperdevices/flipperzero-firmware) dan tetap berlisensi GPL-3.0 (lihat `pi/hub/dolphin/LICENSE`); nada notifikasinya mengikuti `notification_messages.c` di firmware yang sama. Kode PiLink lainnya MIT. PiLink bukan buatan Flipper Devices dan tidak berafiliasi dengannya.
+
+Aplikasi Android memakai tema yang sama: oranye Flipper di atas hitam, font Unifont (OFL/GPL dengan pengecualian font, `app/assets/fonts/`), tombol toolbar yang aktif dibalik warnanya, dan layar "belum tersambung" berupa LCD dengan lumba-lumba tidur.
 
 ### Internet tablet untuk Pi (4G)
 
@@ -203,7 +210,7 @@ Contoh baris sensor: `{"sensor": "accelerometer", "values": [0.1, 9.8, 0.2], "ac
 
 ## Struktur
 
-- `pi/`: daemon Python, paket `.deb` (`build-deb.sh`, `debian/`), `install.sh`, unit systemd, `pilink-sensors`, `pilink-hub` (Tkinter).
+- `pi/`: daemon Python, paket `.deb` (`build-deb.sh`, `debian/`), `install.sh`, unit systemd, `pilink-sensors`, `pilink-hub` (server Python + jendela GTK/WebKit) dengan halaman di `pi/hub/`.
 - `app/`: aplikasi Flutter. UI, gestur, zoom, dan keyboard ada di `lib/`. USB accessory, klien VNC, render ke Texture, audio, mic, sensor, dan input suara ada di `android/app/src/main/java/` (`com.pilink.remote.core` = protokol + VNC).
 - `tests/run_e2e.py`: uji tanpa hardware. Klien Java ⇄ `pilinkd.Session` ⇄ server VNC palsu (Raw, semua sub-encoding ZRLE, CopyRect), audio palsu, sensor hub, cek PIN jaringan.
 - `tests/fake_pi.py`: Pi simulasi (PIN 123456) untuk menguji APK di emulator; kamera di-decode ke `tests/build/camera.png`:
