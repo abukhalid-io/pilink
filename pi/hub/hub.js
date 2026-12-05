@@ -4,9 +4,31 @@
 
 const W = 384, H = 216, ROW = 16, LIST_Y = 18, ROWS = 11, SOFT_Y = 199;
 const CAM_W = 192, CAM_H = 108;                    // must match CAM_W/CAM_H in pilink-hub
-const BG = [255, 130, 0], FG = [24, 10, 0];
+const FG = [255, 130, 0], BG = [16, 10, 4];
 const TOKEN = location.hash.slice(1);
 const FONT = '16px Unifont';            // system font from fonts-unifont, the thin one the Tk hub used
+
+// Dark, grid-paper LCD backdrop (ref: qFlipper/Lagbot's own window chrome) - a fading orange grid
+// over near-black, sampled per-pixel in render()'s composite wherever the ink canvas is background
+// (not drawn-on) rather than filling that area with a flat color.
+const gridBg = document.createElement('canvas');
+gridBg.width = W; gridBg.height = H;
+(() => {
+  const c = gridBg.getContext('2d');
+  c.fillStyle = 'rgb(' + BG.join(',') + ')';
+  c.fillRect(0, 0, W, H);
+  const cx = W / 2, cy = H / 2, maxDist = Math.hypot(cx, cy);
+  c.lineWidth = 1;
+  for (let x = 0; x <= W; x += 12) {
+    c.strokeStyle = 'rgba(255,130,0,' + (0.3 * (1 - Math.abs(x - cx) / maxDist)).toFixed(3) + ')';
+    c.beginPath(); c.moveTo(x + 0.5, 0); c.lineTo(x + 0.5, H); c.stroke();
+  }
+  for (let y = 0; y <= H; y += 12) {
+    c.strokeStyle = 'rgba(255,130,0,' + (0.3 * (1 - Math.abs(y - cy) / maxDist)).toFixed(3) + ')';
+    c.beginPath(); c.moveTo(0, y + 0.5); c.lineTo(W, y + 0.5); c.stroke();
+  }
+})();
+const GRID_BG = gridBg.getContext('2d').getImageData(0, 0, W, H).data;
 
 const lcd = document.getElementById('lcd'), out = lcd.getContext('2d');
 const camCanvas = document.createElement('canvas');
@@ -1439,8 +1461,9 @@ function render() {
   flushText();
   const img = g.getImageData(0, 0, W, H), d = img.data;
   for (let i = 0; i < d.length; i += 4) {
-    const c = d[i] < 128 ? FG : BG;
-    d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+    if (d[i] < 128) { d[i] = FG[0]; d[i + 1] = FG[1]; d[i + 2] = FG[2]; }
+    else { d[i] = GRID_BG[i]; d[i + 1] = GRID_BG[i + 1]; d[i + 2] = GRID_BG[i + 2]; }
+    d[i + 3] = 255;
   }
   out.putImageData(img, 0, 0);
 

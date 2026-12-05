@@ -8,14 +8,7 @@
 :root { --s: 5; --orange: #ff8200; --body: #2b2b2b; --panel: #1f1f1f; --line: #3a3a3a; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: transparent; color: #bbb; font: 13px system-ui, sans-serif; user-select: none; overflow: hidden; }
-body {
-  display: grid; place-items: center;
-  background-color: #141414;
-  background-image:
-    linear-gradient(rgba(255, 130, 0, .16) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 130, 0, .16) 1px, transparent 1px);
-  background-size: 22px 22px;
-}
+body { display: grid; place-items: center; }
 #dev { position: relative; display: flex; align-items: stretch; gap: 28px; background: var(--body); border-radius: 44px; padding: 26px 34px; border: 1px solid var(--line); }
 #win { position: absolute; top: 14px; right: 24px; display: flex; gap: 12px; }
 #win button { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); cursor: pointer; font: bold 16px/22px system-ui; color: transparent; }
