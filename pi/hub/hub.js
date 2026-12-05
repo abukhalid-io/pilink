@@ -63,11 +63,13 @@ solid.width = W * SS; solid.height = H * SS;
 
 let nudge = [0, 0];      // sub-pixel offset that puts glyphs on the pixel grid (see calibrate)
 
-function text(t, x, y, align = 'left') {
-  t2.font = FONT;
+function text(t, x, y, align = 'left', font = FONT) {
+  t2.font = font;
   t2.textAlign = align;
   t2.fillStyle = g.fillStyle;
-  t2.fillText(t, x + nudge[0], y + nudge[1]);
+  // nudge corrects Unifont's bitmap-grid placement; a normal vector font needs no such offset.
+  const [nx, ny] = font === FONT ? nudge : [0, 0];
+  t2.fillText(t, x + nx, y + ny);
 }
 
 // Some backends place the bitmap font half a pixel off, smearing each stroke over two pixels.
@@ -102,8 +104,8 @@ function flushText() {
   t2.clearRect(0, 0, W, H);
 }
 
-function textW(t) {
-  g.font = FONT;
+function textW(t, font = FONT) {
+  g.font = font;
   return g.measureText(t).width;
 }
 
@@ -114,12 +116,12 @@ function clip(t, w) {
   return t + '..';
 }
 
-function wrap(t, w) {
+function wrap(t, w, font = FONT) {
   const lines = [];
   let line = '';
   for (const word of String(t).split(/\s+/)) {
     const next = line ? line + ' ' + word : word;
-    if (line && textW(next) > w) { lines.push(line); line = word; } else line = next;
+    if (line && textW(next, font) > w) { lines.push(line); line = word; } else line = next;
   }
   if (line) lines.push(line);
   return lines;
@@ -1150,29 +1152,33 @@ const AiChat = List('Chat AI', () => [], {
     // ('> ' prefix for what the user typed, none for the AI's reply), ending in a bare
     // prompt line instead of a boxed input field. render() also drops the grid/paper
     // background for this screen so it reads as a flat terminal, not the device chrome.
+    // Also uses a real vector monospace font here, not the Unifont bitmap font used
+    // elsewhere - Unifont's letterforms are deliberately blocky/pixel-art, which read as
+    // "still pixelated" on a screen that's supposed to look like an actual terminal.
+    const TF = '14px monospace';
     const promptY = SOFT_Y - 8, top = LIST_Y + 4;
     const msgs = S.aiSkill ? [{ role: 'assistant', content: 'Skill: ' + S.aiSkill.name + '\n' + S.aiSkill.code }] : (S.aiChat || []);
     // One blank line of gap above the prompt row, plus another above that for the busy indicator.
     const transcriptBottomY = promptY - 28 - (busy ? 14 : 0);
 
     if (!msgs.length) {
-      if (!busy) text('Tekan KIRIM untuk mulai ngobrol', 6, (top + promptY) / 2);
+      if (!busy) text('Tekan KIRIM untuk mulai ngobrol', 6, (top + promptY) / 2, 'left', TF);
     } else {
       const built = [];
       let y = transcriptBottomY;
       for (let i = msgs.length - 1; i >= 0 && y > top; i--) {
         const prefix = msgs[i].role === 'user' ? '> ' : '';
-        const lines = wrap(prefix + msgs[i].content, W - 12);
+        const lines = wrap(prefix + msgs[i].content, W - 12, TF);
         for (let li = lines.length - 1; li >= 0 && y > top; li--) { built.push({ text: lines[li], y }); y -= 14; }
         y -= 2;
       }
-      built.reverse().forEach(b => text(b.text, 6, b.y + 14));
+      built.reverse().forEach(b => text(b.text, 6, b.y + 14, 'left', TF));
     }
 
-    if (busy) text('...', 6, promptY - 14);
+    if (busy) text('...', 6, promptY - 14, 'left', TF);
 
     // Skip the prompt line while the real HTML #uartbar input is open on top of it (KIRIM).
-    if (!document.getElementById('uartbar').classList.contains('show')) text('> Ketik pesan...', 6, promptY);
+    if (!document.getElementById('uartbar').classList.contains('show')) text('> Ketik pesan...', 6, promptY, 'left', TF);
   },
   enter: loadAiChat,
   soft: () => S.aiSkill
