@@ -1173,9 +1173,13 @@ const AiChat = List('Chat AI', () => [], {
       }
     }
 
-    g.fillStyle = INK; rr(ix, iy, iw, ih, 8);
-    g.fillStyle = PAPER; rr(ix + 1, iy + 1, iw - 2, ih - 2, 7);
-    g.fillStyle = INK; text('Ketik pesan...', ix + 10, iy + 14);
+    // Skip the decorative box while the real HTML #uartbar input is open on top of it (KIRIM) -
+    // drawing both at once is two overlapping boxes for what is really one text field.
+    if (!document.getElementById('uartbar').classList.contains('show')) {
+      g.fillStyle = INK; rr(ix, iy, iw, ih, 8);
+      g.fillStyle = PAPER; rr(ix + 1, iy + 1, iw - 2, ih - 2, 7);
+      g.fillStyle = INK; text('Ketik pesan...', ix + 10, iy + 14);
+    }
   },
   enter: loadAiChat,
   soft: () => S.aiSkill
