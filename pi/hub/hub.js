@@ -1131,9 +1131,7 @@ const AiChat = List('Chat AI', () => [], {
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
       const dx = fx + ((fw - w) >> 1), dy = fy + ((fh - h) >> 1);
       g.imageSmoothingEnabled = false;
-      g.filter = 'invert(1)';   // sprite is white-body/black-ink; invert so render()'s dark-bg/
-      g.drawImage(im, dx, dy, w, h);   // orange-ink threshold still reads it as a filled orange character
-      g.filter = 'none';
+      g.drawImage(inverted(im), dx, dy, w, h);
       mouthX = dx + w * 0.8; mouthY = dy + h * 0.68;
     }
     const bx = fx + fw + 6, by = fy, bw = W - 4 - bx, bh = fh;
@@ -1281,6 +1279,25 @@ for (const [name, a] of Object.entries(ANIMS)) {
 }
 ANIMS.furippaTalk = { img: ANIMS.furippa1.img, order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1], fps: 4 };
 
+// The mascot sprites are white-body/black-ink; the dark-bg/orange-ink screen needs them inverted
+// so the body reads as a filled orange character. Canvas2D's `filter: invert(1)` would do this in
+// one line, but isn't honoured by the WebKitGTK build on the Pi (silently ignored, no error) - so
+// invert the pixels by hand once per image into a cached canvas instead, which works everywhere.
+const invertedCache = new WeakMap();
+function inverted(im) {
+  let c = invertedCache.get(im);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const cg = c.getContext('2d');
+  cg.drawImage(im, 0, 0);
+  const img = cg.getImageData(0, 0, c.width, c.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; }
+  cg.putImageData(img, 0, 0);
+  invertedCache.set(im, c);
+  return c;
+}
+
 function drawMascot() {
   const now = performance.now();
   const name = !S.connected ? 'sleep' : Math.floor(now / 20000) % 2 ? 'laptop' : 'books';
@@ -1288,9 +1305,7 @@ function drawMascot() {
   if (im.complete && im.naturalWidth) {
     const w = im.naturalWidth * 2, h = im.naturalHeight * 2;
     g.imageSmoothingEnabled = false;
-    g.filter = 'invert(1)';   // sprite is white-body/black-ink; invert so render()'s dark-bg/
-    g.drawImage(im, (W - w) >> 1, LIST_Y + 4 + ((160 - h) >> 1), w, h);   // orange-ink threshold reads it right
-    g.filter = 'none';
+    g.drawImage(inverted(im), (W - w) >> 1, LIST_Y + 4 + ((160 - h) >> 1), w, h);
   }
   text(!S.connected ? 'Menunggu tablet...' : 'Tekan apa saja untuk ke menu', W >> 1, 194, 'center');
 }
@@ -1307,9 +1322,7 @@ function dolphinPanel(headerIcon, headerTitle) {
     const scale = Math.min((dw - 8) / im.naturalWidth, (SOFT_Y - LIST_Y - 8) / im.naturalHeight, 2.2);
     const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
     g.imageSmoothingEnabled = false;
-    g.filter = 'invert(1)';   // sprite is white-body/black-ink; invert so render()'s dark-bg/
-    g.drawImage(im, 4 + ((dw - 8 - w) >> 1), LIST_Y + 4 + ((SOFT_Y - LIST_Y - 8 - h) >> 1), w, h);   // orange-ink threshold reads it right
-    g.filter = 'none';
+    g.drawImage(inverted(im), 4 + ((dw - 8 - w) >> 1), LIST_Y + 4 + ((SOFT_Y - LIST_Y - 8 - h) >> 1), w, h);
   }
   const px = dw + 6, pw = W - px - 4, py = LIST_Y, ph = SOFT_Y - LIST_Y;
   boxOutline(px, py, pw, ph);
