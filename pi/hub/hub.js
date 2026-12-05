@@ -8,13 +8,20 @@ const FG = [255, 130, 0], BG = [16, 10, 4];
 const TOKEN = location.hash.slice(1);
 const FONT = '16px Unifont';            // system font from fonts-unifont, the thin one the Tk hub used
 
+// Every canvas below is backed at SS times the 384x216 logical resolution and drawn into through
+// a context scaled up by SS, so text/lines/icons keep their anti-aliased edges through the final
+// 1-bit threshold instead of thresholding only 384x216 worth of pixels - that low a backing
+// resolution is what made everything look chunky/pixelated no matter how a given shape was drawn.
+const SS = 2;
+
 // Dark, grid-paper LCD backdrop (ref: qFlipper/Lagbot's own window chrome) - a fading orange grid
 // over near-black, sampled per-pixel in render()'s composite wherever the ink canvas is background
 // (not drawn-on) rather than filling that area with a flat color.
 const gridBg = document.createElement('canvas');
-gridBg.width = W; gridBg.height = H;
+gridBg.width = W * SS; gridBg.height = H * SS;
 (() => {
   const c = gridBg.getContext('2d');
+  c.scale(SS, SS);
   c.fillStyle = 'rgb(' + BG.join(',') + ')';
   c.fillRect(0, 0, W, H);
   const cx = W / 2, cy = H / 2, maxDist = Math.hypot(cx, cy);
@@ -28,27 +35,31 @@ gridBg.width = W; gridBg.height = H;
     c.beginPath(); c.moveTo(0, y + 0.5); c.lineTo(W, y + 0.5); c.stroke();
   }
 })();
-const GRID_BG = gridBg.getContext('2d').getImageData(0, 0, W, H).data;
+const GRID_BG = gridBg.getContext('2d').getImageData(0, 0, W * SS, H * SS).data;
 
 const lcd = document.getElementById('lcd'), out = lcd.getContext('2d');
+lcd.width = W * SS; lcd.height = H * SS;
 const camCanvas = document.createElement('canvas');
 camCanvas.width = CAM_W; camCanvas.height = CAM_H;
 const ink = document.createElement('canvas');
-ink.width = W; ink.height = H;
+ink.width = W * SS; ink.height = H * SS;
 let g = ink.getContext('2d', { willReadFrequently: true });   // let: captureContent() repoints it briefly
+g.scale(SS, SS);
 const snap = document.createElement('canvas');
-snap.width = W; snap.height = H;
+snap.width = W * SS; snap.height = H * SS;
 const snapCtx = snap.getContext('2d', { willReadFrequently: true });
+snapCtx.scale(SS, SS);
 
 // ---------------------------------------------------------------- drawing ---
 
 // Text goes to its own layer: depending on the backend, thin glyph strokes come out as light
 // anti-aliased grey that a plain threshold would drop, so flushText() turns any coverage into a pixel.
 const txt = document.createElement('canvas');
-txt.width = W; txt.height = H;
+txt.width = W * SS; txt.height = H * SS;
 const t2 = txt.getContext('2d', { willReadFrequently: true });
+t2.scale(SS, SS);
 const solid = document.createElement('canvas');
-solid.width = W; solid.height = H;
+solid.width = W * SS; solid.height = H * SS;
 
 let nudge = [0, 0];      // sub-pixel offset that puts glyphs on the pixel grid (see calibrate)
 
@@ -67,7 +78,7 @@ function calibrate() {
     t2.clearRect(0, 0, W, H);
     t2.font = FONT; t2.textAlign = 'left'; t2.fillStyle = '#000';
     t2.fillText('HiMkW0', 10 + dx, 30 + dy);
-    const d = t2.getImageData(0, 0, 80, 40).data;
+    const d = t2.getImageData(0, 0, 80 * SS, 40 * SS).data;
     let full = 0;
     for (let i = 3; i < d.length; i += 4) if (d[i] > 230) full++;
     if (full > best) { best = full; nudge = [dx, dy]; }
@@ -76,14 +87,18 @@ function calibrate() {
 }
 
 function flushText() {
-  const img = t2.getImageData(0, 0, W, H), d = img.data;
+  const img = t2.getImageData(0, 0, W * SS, H * SS), d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     if (d[i + 3] < 128) { d[i + 3] = 0; continue; }
     const v = d[i] < 128 ? 0 : 255;
     d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
   }
   solid.getContext('2d').putImageData(img, 0, 0);
+  // solid is already W*SS x H*SS (pixel-for-pixel with ink's backing store), so blit it with g's
+  // scale transform reset to identity - otherwise the active SS scale would stretch it again.
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
   g.drawImage(solid, 0, 0);
+  g.restore();
   t2.clearRect(0, 0, W, H);
 }
 
@@ -1131,55 +1146,33 @@ async function savePendingSkill() {
 const AiChat = List('Chat AI', () => [], {
   tick: true,
   draw() {
-    // An ordinary chat layout: stacked message bubbles (newest at the bottom, scrolled
-    // up off-screen once there's too much history), a rounded input bar along the bottom,
-    // and - only while waiting for a reply - a small avatar with an animated mouth.
-    const ih = 20, ix = 4, iw = W - 8, iy = SOFT_Y - ih - 4;
-    const top = LIST_Y + 4, bottom = iy - 6;
+    // Terminal transcript, not chat bubbles: plain monospace lines stacked bottom-up
+    // ('> ' prefix for what the user typed, none for the AI's reply), ending in a bare
+    // prompt line instead of a boxed input field. render() also drops the grid/paper
+    // background for this screen so it reads as a flat terminal, not the device chrome.
+    const promptY = SOFT_Y - 8, top = LIST_Y + 4;
     const msgs = S.aiSkill ? [{ role: 'assistant', content: 'Skill: ' + S.aiSkill.name + '\n' + S.aiSkill.code }] : (S.aiChat || []);
+    // One blank line of gap above the prompt row, plus another above that for the busy indicator.
+    const transcriptBottomY = promptY - 28 - (busy ? 14 : 0);
 
     if (!msgs.length) {
-      if (!busy) text('Tekan KIRIM untuk mulai ngobrol', W / 2, (top + bottom) / 2, 'center');
+      if (!busy) text('Tekan KIRIM untuk mulai ngobrol', 6, (top + promptY) / 2);
     } else {
-      const maxBubbleW = Math.floor(W * 0.68);
       const built = [];
-      let y = bottom;
+      let y = transcriptBottomY;
       for (let i = msgs.length - 1; i >= 0 && y > top; i--) {
-        const mine = msgs[i].role === 'user';
-        let lines = wrap(msgs[i].content, maxBubbleW - 16);
-        if (!lines.length) lines = [''];
-        const bw = Math.min(maxBubbleW, Math.max(...lines.map(l => textW(l))) + 16);
-        const bh = lines.length * 14 + 10;
-        y -= bh;
-        if (y < top) break;
-        built.push({ mine, lines, bw, bh, y });
-        y -= 6;
+        const prefix = msgs[i].role === 'user' ? '> ' : '';
+        const lines = wrap(prefix + msgs[i].content, W - 12);
+        for (let li = lines.length - 1; li >= 0 && y > top; li--) { built.push({ text: lines[li], y }); y -= 14; }
+        y -= 2;
       }
-      built.reverse().forEach(b => {
-        const bx = b.mine ? W - 6 - b.bw : 6;
-        if (b.mine) { g.fillStyle = INK; rr(bx, b.y, b.bw, b.bh, 8); g.fillStyle = PAPER; }
-        else { g.fillStyle = INK; g.lineWidth = 1; g.beginPath(); g.roundRect(bx, b.y, b.bw, b.bh, 8); g.stroke(); }
-        b.lines.forEach((l, li) => text(l, bx + 8, b.y + 14 + li * 14));
-        g.fillStyle = INK;
-      });
+      built.reverse().forEach(b => text(b.text, 6, b.y + 14));
     }
 
-    if (busy) {
-      const a = ANIMS.furippaTalk, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
-      if (im.complete && im.naturalWidth) {
-        const h2 = 22, w2 = im.naturalWidth * (h2 / im.naturalHeight);
-        g.imageSmoothingEnabled = true;
-        g.drawImage(inverted(im), 6, iy - h2 - 4, w2, h2);
-      }
-    }
+    if (busy) text('...', 6, promptY - 14);
 
-    // Skip the decorative box while the real HTML #uartbar input is open on top of it (KIRIM) -
-    // drawing both at once is two overlapping boxes for what is really one text field.
-    if (!document.getElementById('uartbar').classList.contains('show')) {
-      g.fillStyle = INK; rr(ix, iy, iw, ih, 8);
-      g.fillStyle = PAPER; rr(ix + 1, iy + 1, iw - 2, ih - 2, 7);
-      g.fillStyle = INK; text('Ketik pesan...', ix + 10, iy + 14);
-    }
+    // Skip the prompt line while the real HTML #uartbar input is open on top of it (KIRIM).
+    if (!document.getElementById('uartbar').classList.contains('show')) text('> Ketik pesan...', 6, promptY);
   },
   enter: loadAiChat,
   soft: () => S.aiSkill
@@ -1485,7 +1478,7 @@ function drawBusyCard(msg) {
 function captureBand(canvas) {
   const c = document.createElement('canvas');
   c.width = W; c.height = SOFT_Y - LIST_Y;
-  c.getContext('2d').drawImage(canvas, 0, LIST_Y, W, SOFT_Y - LIST_Y, 0, 0, W, SOFT_Y - LIST_Y);
+  c.getContext('2d').drawImage(canvas, 0, LIST_Y * SS, W * SS, (SOFT_Y - LIST_Y) * SS, 0, 0, W, SOFT_Y - LIST_Y);
   return c;
 }
 
@@ -1532,9 +1525,12 @@ function render() {
   else if (busy) drawBusyCard(busy);
   else if (toast) drawCard(toast.lines);
   flushText();
-  const img = g.getImageData(0, 0, W, H), d = img.data;
+  const img = g.getImageData(0, 0, W * SS, H * SS), d = img.data;
+  // Chat AI reads as a terminal, not the device's usual grid panel: flat dark background, no grid lines.
+  const flatBg = s === AiChat && !resting;
   for (let i = 0; i < d.length; i += 4) {
     if (d[i] < 128) { d[i] = FG[0]; d[i + 1] = FG[1]; d[i + 2] = FG[2]; }
+    else if (flatBg) { d[i] = BG[0]; d[i + 1] = BG[1]; d[i + 2] = BG[2]; }
     else { d[i] = GRID_BG[i]; d[i + 1] = GRID_BG[i + 1]; d[i + 2] = GRID_BG[i + 2]; }
     d[i + 3] = 255;
   }
