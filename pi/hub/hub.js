@@ -1121,6 +1121,14 @@ async function sendAiChat(msg) {
   dirty = true;
 }
 
+// A real terminal doesn't make you press a button to start typing - the input is open the
+// moment the screen is, and reopens itself after each line so typing can continue unbroken.
+function openAiPrompt() { textPrompt('', '', aiPromptSubmit); }
+async function aiPromptSubmit(msg) {
+  await sendAiChat(msg);
+  if (cur() === AiChat) openAiPrompt();
+}
+
 async function clearAiChat() {
   try { await api('/api/ai_chat', { clear: true }); } catch (e) { /* cleared locally anyway */ }
   S.aiChat = [];
@@ -1175,19 +1183,21 @@ const AiChat = List('Chat AI', () => [], {
 
     if (busy) text('...', 6, promptY - 14, 'left', TF);
 
-    // Skip the prompt line while the real HTML #uartbar input is open on top of it (KIRIM) -
-    // otherwise a bare '> ' with a blinking block cursor, the way an actual terminal prompt sits.
+    // Skip the prompt line while the real HTML #uartbar input is open on top of it (it opens
+    // itself on entering this screen) - otherwise a bare '> ' with a blinking block cursor,
+    // the way an actual terminal prompt sits.
     if (!document.getElementById('uartbar').classList.contains('show')) {
       const blink = Math.floor(performance.now() / 500) % 2 === 0;
       text('> ' + (blink ? '█' : ''), 6, promptY, 'left', TF);
     }
   },
-  enter: loadAiChat,
+  enter() { loadAiChat(); openAiPrompt(); },
+  leave() { document.getElementById('uartbar').classList.remove('show'); promptCallback = null; },
   soft: () => S.aiSkill
-    ? [BACK, { label: 'SEND', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) },
+    ? [BACK, { label: 'SEND', fn: openAiPrompt },
        { label: 'RUN', fn: runPendingSkill }, { label: 'SAVE', fn: savePendingSkill },
        { label: 'CLEAR', fn: clearAiChat }]
-    : [BACK, { label: 'SEND', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'CLEAR', fn: clearAiChat }],
+    : [BACK, { label: 'SEND', fn: openAiPrompt }, { label: 'CLEAR', fn: clearAiChat }],
 });
 
 async function loadSkills() {
