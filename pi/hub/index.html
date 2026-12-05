@@ -22,11 +22,10 @@ body { display: grid; place-items: center; }
 .led.on.warn i { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
 #helpbtn { margin-top: 12px; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: #ddd; font-size: 18px; cursor: pointer; }
 #mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
-#bezel { position: relative; background: #0c0c0c; padding: 12px; border-radius: 14px; }
-#lcd { display: block; width: calc(384px * var(--s)); height: calc(216px * var(--s)); border-radius: 4px; touch-action: none; cursor: pointer; }
+#bezel { position: relative; background: #0c0c0c; padding: 12px; border-radius: calc(10px * var(--s)); }
+#lcd { display: block; width: calc(384px * var(--s)); height: calc(216px * var(--s)); border-radius: calc(4px * var(--s)); touch-action: none; cursor: pointer; }
 #soft { display: flex; gap: 10px; }
-#soft button { width: calc(384px * var(--s) / 5 - 8px); height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: #9a9a9a; font-size: 12px; letter-spacing: .08em; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
-#soft button b { color: #e8e8e8; font-weight: 600; font-size: 13px; }
+#soft button { width: calc(384px * var(--s) / 5 - 8px); height: 54px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: #9a9a9a; font-size: 12px; letter-spacing: .08em; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 /* Pressed look for every button, by mouse/touch (:active) or keyboard (.pressed, set by hub.js). */
 #soft button, #back, #helpbtn, #win button { transition: transform .08s, filter .08s, box-shadow .08s; }
 #soft button:active, #soft button.pressed, #helpbtn:active, #helpbtn.pressed { transform: translateY(2px) scale(.97); background: #151515; box-shadow: inset 0 2px 6px rgba(0,0,0,.6); }

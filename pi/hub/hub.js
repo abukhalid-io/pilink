@@ -1520,7 +1520,6 @@ function startTransition(fromBand, toScreen, dir) {
   dirty = true;
 }
 
-let shownSoft = '';
 function render() {
   const s = cur(), soft = s.soft();
   g.fillStyle = PAPER; g.fillRect(0, 0, W, H);
@@ -1554,11 +1553,6 @@ function render() {
   }
   out.putImageData(img, 0, 0);
 
-  const key = soft.map(b => (b && b.label) || '').join('|');
-  if (key !== shownSoft) {
-    shownSoft = key;
-    document.querySelectorAll('#soft button').forEach((el, i) => { el.firstChild.textContent = (soft[i] && soft[i].label) || ''; });
-  }
   const led = (id, lit) => document.getElementById(id).classList.toggle('on', lit);
   led('led-link', S.connected); led('led-net', on('internet')); led('led-mic', on('mic')); led('led-cam', on('camera')); led('led-spk', on('audio'));
 }
@@ -1677,7 +1671,7 @@ const softEl = document.getElementById('soft');
 'ZXCVB'.split('').forEach((letter, i) => {
   const el = document.createElement('button');
   el.tabIndex = -1;
-  el.innerHTML = '<b></b>' + letter;
+  el.textContent = letter;
   el.addEventListener('mousedown', e => e.preventDefault());
   el.addEventListener('click', () => press('soft' + i));
   softEl.appendChild(el);
