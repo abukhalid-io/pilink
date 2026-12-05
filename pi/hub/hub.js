@@ -140,69 +140,70 @@ function rr(x, y, w, h, r) {
 const PAPER = '#fff', INK = '#000';
 
 // 10x10 icons, drawn for this hub.
-const ICONS = {
-  camera: ['..........', '...###....', '.########.', '.#......#.', '.#..##..#.', '.#.#..#.#.', '.#..##..#.', '.#......#.', '.########.', '..........'],
-  mic: ['....##....', '...#..#...', '...#..#...', '...#..#...', '...#..#...', '.#..##..#.', '.#......#.', '..#....#..', '...####...', '....##....'],
-  gps: ['...####...', '..#....#..', '.#..##..#.', '.#.#..#.#.', '.#..##..#.', '..#....#..', '..#....#..', '...#..#...', '....##....', '..........'],
-  cell: ['..........', '........##', '........##', '........##', '....##..##', '....##..##', '....##..##', '##..##..##', '##..##..##', '##..##..##'],
-  wifi: ['..........', '..######..', '.#......#.', '#..####..#', '..#....#..', '.#..##..#.', '...#..#...', '..........', '....##....', '....##....'],
-  bt: ['....#.....', '....##....', '..#.#.#...', '...###....', '....#.....', '...###....', '..#.#.#...', '....##....', '....#.....', '..........'],
-  nfc: ['..........', '.#..#..#..', '..#..#..#.', '..#..#..#.', '..#..#..#.', '..#..#..#.', '..#..#..#.', '.#..#..#..', '..........', '..........'],
-  ir: ['.#.#.#....', '..........', '..#####...', '..#...#...', '..#.#.#...', '..#...#...', '..#.#.#...', '..#...#...', '..#####...', '..........'],
-  sensor: ['...####...', '.##....##.', '#...##...#', '#..#..#..#', '#.#....#.#', '#.#....#.#', '#..#..#..#', '#...##...#', '.##....##.', '...####...'],
-  globe: ['...####...', '.##.##.##.', '#..#..#..#', '##########', '#..#..#..#', '#..#..#..#', '##########', '#..#..#..#', '.##.##.##.', '...####...'],
-  speaker: ['....#.....', '...##..#..', '..#.#...#.', '##..#.#..#', '#...#..#.#', '#...#..#.#', '##..#.#..#', '..#.#...#.', '...##..#..', '....#.....'],
-  gear: ['...#..#...', '.#.####.#.', '..#....#..', '##..##..##', '.#.#..#.#.', '.#.#..#.#.', '##..##..##', '..#....#..', '.#.####.#.', '...#..#...'],
-  info: ['..######..', '.#......#.', '#...##...#', '#........#', '#...##...#', '#...##...#', '#...##...#', '#...##...#', '.#......#.', '..######..'],
-  gpio: ['..........', '.#.#.#.#..', '..........', '.#.#.#.#..', '..........', '.#.#.#.#..', '..........', '.#.#.#.#..', '..........', '..........'],
-  onewire: ['...##.....', '..#..#....', '..#..#....', '..#..#....', '..#..#....', '.#.##.#...', '#..##..#..', '#..##..#..', '.#.##.#...', '..####....'],
-  archive: ['..........', '.##.......', '.########.', '.#......#.', '.#......#.', '.#......#.', '.#......#.', '.#......#.', '.########.', '..........'],
-  music: ['......##..', '......#.#.', '......#.#.', '......#.#.', '....###.#.', '...#...#..', '..#....#..', '..#....#..', '...####...', '..........'],
-  clock: ['...####...', '.#......#.', '#...#....#', '#...#....#', '#...##...#', '#........#', '.#......#.', '...####...', '..........', '..........'],
-  snake: ['..........', '.####.....', '.#........', '.#.####...', '.....#....', '.....#.###', '..........', '..........', '..........', '..........'],
-  uart: ['..........', '..#.......', '...#......', '....#.....', '...#......', '..#.......', '..........', '....###...', '..........', '..........'],
-  ai: ['..........', '.##....##.', '.#.######.', '#..######.', '#..#.##.#.', '#..#.##.#.', '#..######.', '.#.######.', '.##....##.', '..........'],
-  chat: ['..........', '.######...', '#......#..', '#.#.#..#..', '#......#..', '.######...', '...##.....', '..#.......', '..........', '..........'],
-  sys: ['....##....', '....##....', '....##....', '....##....', '....##....', '...####...', '..######..', '..######..', '..######..', '...####...'],
-  folder: ['..........', '.####.....', '.#..######', '.#........', '.#........', '.#........', '.#........', '.##########', '..........', '..........'],
+// Every menu icon is drawn as a small vector glyph (stroked lines/arcs) in a 10x10 local box,
+// not a pixel/bitmap grid - so it stays smooth (anti-aliased) at any size, matching the text
+// instead of clashing with it the way a scaled-up pixel-art icon does.
+const ICON_PATHS = {
+  camera: g => { g.strokeRect(1, 3, 8, 5.5); g.beginPath(); g.moveTo(3.3, 3); g.lineTo(4, 1.6); g.lineTo(6, 1.6); g.lineTo(6.7, 3); g.stroke(); circ(g, 5, 5.8, 1.7); },
+  mic: g => { rr2(g, 3.8, 1, 2.4, 4.5, 1.2); g.beginPath(); g.moveTo(2, 5.2); g.bezierCurveTo(2, 7.3, 3.3, 8.3, 5, 8.3); g.bezierCurveTo(6.7, 8.3, 8, 7.3, 8, 5.2); g.stroke(); line(g, 5, 8.3, 5, 9.4); },
+  gps: g => { g.beginPath(); g.moveTo(5, 1.2); g.bezierCurveTo(7.2, 1.2, 8.3, 2.7, 8.3, 4.3); g.bezierCurveTo(8.3, 6.3, 5, 9.4, 5, 9.4); g.bezierCurveTo(5, 9.4, 1.7, 6.3, 1.7, 4.3); g.bezierCurveTo(1.7, 2.7, 2.8, 1.2, 5, 1.2); g.stroke(); circ(g, 5, 4.3, 1.3); },
+  cell: g => { [[2, 7, 2], [4, 5.5, 3.5], [6, 4, 5], [8, 2.5, 6.5]].forEach(([x, y, h]) => g.strokeRect(x - 0.7, y, 1.4, h)); },
+  wifi: g => { [1.3, 2.6, 3.9].forEach(r => { g.beginPath(); g.arc(5, 8.2, r, Math.PI * 1.22, Math.PI * 1.78, true); g.stroke(); }); dot(g, 5, 8.2, 0.55); },
+  bt: g => { g.beginPath(); g.moveTo(5, 1.4); g.lineTo(7, 3.1); g.lineTo(3.4, 5); g.lineTo(7, 6.9); g.lineTo(5, 8.6); g.lineTo(5, 1.4); g.stroke(); line(g, 3.1, 3.1, 6.9, 6.9); },
+  nfc: g => { [1.6, 3.1, 4.6].forEach(r => { g.beginPath(); g.arc(2, 8, r, -Math.PI / 2.3, Math.PI / 2.3); g.stroke(); }); dot(g, 2, 8, 0.5); },
+  ir: g => { [1.4, 2.7, 4].forEach(r => { g.beginPath(); g.arc(1.4, 5, r, -Math.PI / 3.2, Math.PI / 3.2); g.stroke(); }); dot(g, 1.4, 5, 0.5); },
+  sensor: g => { rr2(g, 3, 3, 4, 4, 1); dot(g, 5, 5, 0.8); [2, 3.5, 5, 6.5, 8].forEach(x => { line(g, x, 1.3, x, 3); line(g, x, 7, x, 8.7); }); },
+  globe: g => { circ(g, 5, 5, 3.8); g.beginPath(); g.ellipse(5, 5, 1.6, 3.8, 0, 0, 7); g.stroke(); line(g, 1.2, 5, 8.8, 5); },
+  speaker: g => { g.beginPath(); g.moveTo(1.6, 3.8); g.lineTo(3.6, 3.8); g.lineTo(6, 1.8); g.lineTo(6, 8.2); g.lineTo(3.6, 6.2); g.lineTo(1.6, 6.2); g.closePath(); g.stroke(); [[7, 1.2], [8.2, 1.7]].forEach(([r, a]) => { g.beginPath(); g.arc(6, 5, r, -a, a); g.stroke(); }); },
+  gear: g => { circ(g, 5, 5, 1.8); circ(g, 5, 5, 3.4); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; line(g, 5 + Math.cos(a) * 3.4, 5 + Math.sin(a) * 3.4, 5 + Math.cos(a) * 4.3, 5 + Math.sin(a) * 4.3); } },
+  info: g => { circ(g, 5, 5, 4); dot(g, 5, 3, 0.6); line(g, 5, 4.6, 5, 7.4); },
+  gpio: g => { rr2(g, 2.5, 2.5, 5, 5, 1); [3.5, 5, 6.5].forEach(x => { line(g, x, 0.8, x, 2.5); line(g, x, 7.5, x, 9.2); }); },
+  onewire: g => { line(g, 1.2, 5, 8.8, 5); [3, 5, 7].forEach(x => dot(g, x, 5, 0.75)); },
+  archive: g => { g.strokeRect(1.4, 3.2, 7.2, 5.4); line(g, 1.4, 3.2, 8.6, 3.2); line(g, 4, 5.4, 6, 5.4); g.beginPath(); g.moveTo(2.2, 3.2); g.lineTo(2.8, 1.6); g.lineTo(7.2, 1.6); g.lineTo(7.8, 3.2); g.stroke(); },
+  music: g => { circ(g, 3, 8); dot(g, 3, 8, 1.1); line(g, 4.1, 8, 4.1, 2); g.beginPath(); g.moveTo(4.1, 2); g.lineTo(7, 2.8); g.lineTo(7, 4.4); g.lineTo(4.1, 3.6); g.stroke(); },
+  clock: g => { circ(g, 5, 5, 4); line(g, 5, 5, 5, 2.3); line(g, 5, 5, 6.8, 6); },
+  snake: g => { g.beginPath(); g.moveTo(1.5, 6.5); g.lineTo(1.5, 3.5); g.lineTo(4.5, 3.5); g.lineTo(4.5, 6.5); g.lineTo(7.5, 6.5); g.lineTo(7.5, 4.3); g.stroke(); dot(g, 7.9, 3.3, 0.6); },
+  uart: g => { g.beginPath(); g.moveTo(1.4, 2.5); g.lineTo(3.6, 5); g.lineTo(1.4, 7.5); g.stroke(); g.beginPath(); g.moveTo(4.6, 2.5); g.lineTo(6.8, 5); g.lineTo(4.6, 7.5); g.stroke(); line(g, 4.6, 8.6, 8.6, 8.6); },
+  ai: g => { star(g, 5, 5, 3.6); star(g, 8, 2.4, 1.4); },
+  chat: g => { rr2(g, 1.3, 1.6, 7.4, 5, 1.4); g.beginPath(); g.moveTo(3.4, 6.6); g.lineTo(3, 8.6); g.lineTo(5.2, 6.6); g.stroke(); },
+  sys: g => { g.beginPath(); g.moveTo(1, 5.5); g.lineTo(3, 5.5); g.lineTo(4, 2); g.lineTo(5.6, 8.5); g.lineTo(6.6, 5.5); g.lineTo(9, 5.5); g.stroke(); },
+  folder: g => { g.beginPath(); g.moveTo(1.2, 3); g.lineTo(4, 3); g.lineTo(4.8, 4); g.lineTo(8.8, 4); g.lineTo(8.8, 8); g.lineTo(1.2, 8); g.closePath(); g.stroke(); },
 };
+function line(g, x1, y1, x2, y2) { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); }
+function circ(g, x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); }
+function dot(g, x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+function rr2(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); g.stroke(); }
+function star(g, cx, cy, r) {
+  g.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2;
+    g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    const a2 = a + Math.PI / 4;
+    g.lineTo(cx + Math.cos(a2) * r * 0.32, cy + Math.sin(a2) * r * 0.32);
+  }
+  g.closePath(); g.fill();
+}
 
-// A few icons (the ones with a real Flipper Zero main-menu equivalent) are drawn from an actual
-// 14x14 asset instead of the hand-drawn 10x10 glyphs below - see icons/LICENSE for where they're
-// from. Falls back to the hand-drawn glyph for every other icon, and for these few too until the
-// image has actually loaded.
-const REAL_ICONS = {};
-['nfc', 'gpio', 'ir', 'gear', 'folder', 'onewire'].forEach(name => {
-  const im = new Image();
-  im.src = 'icons/' + name + '.png';
-  REAL_ICONS[name] = im;
-});
+function drawIconPath(name, lw) {
+  if (!ICON_PATHS[name]) return;
+  g.strokeStyle = g.fillStyle; g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round';
+  ICON_PATHS[name](g);
+}
 
 function icon(name, x, y) {
-  const im = REAL_ICONS[name];
-  if (im && im.complete && im.naturalWidth) {
-    g.imageSmoothingEnabled = false;
-    g.drawImage(im, Math.round(x - (im.naturalWidth - 10) / 2), Math.round(y - (im.naturalHeight - 10) / 2));
-    return;
-  }
-  ICONS[name].forEach((row, r) => {
-    for (let c = 0; c < 10; c++) if (row[c] === '#') g.fillRect(x + c, y + r, 1, 1);
-  });
+  g.save();
+  g.translate(x, y);
+  drawIconPath(name, 0.9);
+  g.restore();
 }
 
 // Same icon, scaled up and centered at (cx, cy) - for the Home carousel's big icons.
 function iconScaled(name, cx, cy, scale) {
-  const im = REAL_ICONS[name];
-  if (im && im.complete && im.naturalWidth) {
-    g.imageSmoothingEnabled = false;
-    const w = Math.round(im.naturalWidth * scale), h = Math.round(im.naturalHeight * scale);
-    g.drawImage(im, Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
-    return;
-  }
-  const half = 5 * scale;
-  ICONS[name].forEach((row, r) => {
-    for (let c = 0; c < 10; c++) if (row[c] === '#') g.fillRect(cx - half + c * scale, cy - half + r * scale, scale, scale);
-  });
+  g.save();
+  g.translate(cx - 5 * scale, cy - 5 * scale);
+  g.scale(scale, scale);
+  drawIconPath(name, 0.9);
+  g.restore();
 }
 
 // ------------------------------------------------------------------ state ---
@@ -1164,7 +1165,7 @@ const AiChat = List('Chat AI', () => [], {
       const scale = Math.min((fw - 8) / im.naturalWidth, (fh - 8) / im.naturalHeight, 2.2);
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
       const dx = fx + ((fw - w) >> 1), dy = fy + ((fh - h) >> 1);
-      g.imageSmoothingEnabled = false;
+      g.imageSmoothingEnabled = true;
       g.drawImage(inverted(im), dx, dy, w, h);
       mouthX = dx + w * 0.8; mouthY = dy + h * 0.68;
     }
@@ -1358,7 +1359,7 @@ function drawMascot() {
   const a = ANIMS[name], im = a.img[a.order[Math.floor(now * a.fps / 1000) % a.order.length]];
   if (im.complete && im.naturalWidth) {
     const w = im.naturalWidth * 2, h = im.naturalHeight * 2;
-    g.imageSmoothingEnabled = false;
+    g.imageSmoothingEnabled = true;
     g.drawImage(inverted(im), (W - w) >> 1, LIST_Y + 4 + ((160 - h) >> 1), w, h);
   }
   text(!S.connected ? 'Menunggu tablet...' : 'Tekan apa saja untuk ke menu', W >> 1, 194, 'center');
@@ -1375,7 +1376,7 @@ function dolphinPanel(headerIcon, headerTitle) {
   if (im.complete && im.naturalWidth) {
     const scale = Math.min((dw - 8) / im.naturalWidth, (SOFT_Y - LIST_Y - 8) / im.naturalHeight, 2.2);
     const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
-    g.imageSmoothingEnabled = false;
+    g.imageSmoothingEnabled = true;
     g.drawImage(inverted(im), 4 + ((dw - 8 - w) >> 1), LIST_Y + 4 + ((SOFT_Y - LIST_Y - 8 - h) >> 1), w, h);
   }
   const px = dw + 6, pw = W - px - 4, py = LIST_Y, ph = SOFT_Y - LIST_Y;
