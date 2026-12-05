@@ -167,14 +167,38 @@ const ICONS = {
   folder: ['..........', '.####.....', '.#..######', '.#........', '.#........', '.#........', '.#........', '.##########', '..........', '..........'],
 };
 
+// A few icons (the ones with a real Flipper Zero main-menu equivalent) are drawn from an actual
+// 14x14 asset instead of the hand-drawn 10x10 glyphs below - see icons/LICENSE for where they're
+// from. Falls back to the hand-drawn glyph for every other icon, and for these few too until the
+// image has actually loaded.
+const REAL_ICONS = {};
+['nfc', 'gpio', 'ir', 'gear', 'folder', 'onewire'].forEach(name => {
+  const im = new Image();
+  im.src = 'icons/' + name + '.png';
+  REAL_ICONS[name] = im;
+});
+
 function icon(name, x, y) {
+  const im = REAL_ICONS[name];
+  if (im && im.complete && im.naturalWidth) {
+    g.imageSmoothingEnabled = false;
+    g.drawImage(im, Math.round(x - (im.naturalWidth - 10) / 2), Math.round(y - (im.naturalHeight - 10) / 2));
+    return;
+  }
   ICONS[name].forEach((row, r) => {
     for (let c = 0; c < 10; c++) if (row[c] === '#') g.fillRect(x + c, y + r, 1, 1);
   });
 }
 
-// Same 10x10 glyph, scaled up and centered at (cx, cy) - for the Home carousel's big icons.
+// Same icon, scaled up and centered at (cx, cy) - for the Home carousel's big icons.
 function iconScaled(name, cx, cy, scale) {
+  const im = REAL_ICONS[name];
+  if (im && im.complete && im.naturalWidth) {
+    g.imageSmoothingEnabled = false;
+    const w = Math.round(im.naturalWidth * scale), h = Math.round(im.naturalHeight * scale);
+    g.drawImage(im, Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
+    return;
+  }
   const half = 5 * scale;
   ICONS[name].forEach((row, r) => {
     for (let c = 0; c < 10; c++) if (row[c] === '#') g.fillRect(cx - half + c * scale, cy - half + r * scale, scale, scale);
