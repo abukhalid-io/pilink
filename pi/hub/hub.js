@@ -142,6 +142,7 @@ const ICONS = {
   ai: ['..........', '.##....##.', '.#.######.', '#..######.', '#..#.##.#.', '#..#.##.#.', '#..######.', '.#.######.', '.##....##.', '..........'],
   chat: ['..........', '.######...', '#......#..', '#.#.#..#..', '#......#..', '.######...', '...##.....', '..#.......', '..........', '..........'],
   sys: ['....##....', '....##....', '....##....', '....##....', '....##....', '...####...', '..######..', '..######..', '..######..', '...####...'],
+  folder: ['..........', '.####.....', '.#..######', '.#........', '.#........', '.#........', '.#........', '.##########', '..........', '..........'],
 };
 
 function icon(name, x, y) {
@@ -157,6 +158,7 @@ const S = {
   seq: 0, started: false, loc: null, gnss: null, gpsOn: false, cell: null, wifi: null, bt: {}, bonded: [],
   btScanning: false, nfc: null, irFiles: null, irDir: '', irSignals: null, uart: [], uartBaud: 9600,
   ai: null, aiChat: [],
+  explorer: {},
 };
 let stack = [], toast = null, busy = null, camImg = null, dirty = true;
 let lastInput = performance.now();
@@ -859,6 +861,52 @@ const Archive = List('Archive', () => {
   return S.archive.map(f => ({ label: f.path, value: (f.size / 1024).toFixed(1) + ' KB', act: () => open(ArchiveFile(f.path)) }));
 }, { enter: loadArchive, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadArchive }] });
 
+// ------------------------------------------------------------- Explorer ---
+// A real directory browser, like qFlipper's own Files tab (Internal Flash/SD Card) - one screen
+// per folder level pushed on the stack, so Back naturally goes up a directory. Read-only: it's
+// for looking around the Pi and the tablet's storage, not managing files (Archive above already
+// covers delete for the app's own saved files).
+
+async function loadExplorerDir(apiPath, path, key) {
+  try {
+    S.explorer[key] = await api(apiPath, { path });
+  } catch (e) {
+    S.explorer[key] = { ok: false, error: 'Hub: ' + e.message };
+  }
+  dirty = true;
+}
+
+function ExplorerDir(apiPath, path, label) {
+  const key = apiPath + '|' + path;
+  return List(label, () => {
+    const d = S.explorer[key];
+    if (!d) return [{ label: 'Membaca...' }];
+    if (!d.ok) return [{ label: 'Gagal' }, { label: d.error || '' }];
+    if (!d.entries.length) return [{ label: '(kosong)' }];
+    return d.entries.map(e => ({
+      icon: e.dir ? 'folder' : undefined,
+      label: e.name,
+      value: e.dir ? '' : (e.size / 1024).toFixed(1) + ' KB',
+      act: e.dir ? () => {
+        const childPath = d.path.replace(/\/$/, '') + '/' + e.name;
+        open(ExplorerDir(apiPath, childPath, childPath));
+      } : undefined,
+    }));
+  }, {
+    enter: () => loadExplorerDir(apiPath, path, key),
+    soft: () => [BACK, null, { label: 'SEGARKAN', fn: () => loadExplorerDir(apiPath, path, key) }],
+  });
+}
+
+const ExplorerMenu = List('Eksplorer', () => [
+  { icon: 'folder', label: 'Raspberry Pi', act: () => open(ExplorerDir('/api/pi_fs', '', 'Raspberry Pi')) },
+  {
+    icon: 'folder', label: 'Tablet/HP',
+    act: () => (S.connected ? open(ExplorerDir('/api/phone_fs', '', 'Tablet/HP'))
+      : say(S.daemon ? 'Tablet belum tersambung. Buka aplikasi PiLink di tablet.' : 'PiLink tidak berjalan di Pi.')),
+  },
+]);
+
 // --------------------------------------------------------- Music Player ---
 
 const SONGS = {
@@ -1163,6 +1211,7 @@ const APPS = [
   ['uart', 'UART', UartScreen, () => '', true],
   ['onewire', '1-Wire', Onewire, () => '', true],
   ['archive', 'Archive', Archive, () => '', true],
+  ['folder', 'Eksplorer', ExplorerMenu, () => '', true],
   ['music', 'Music Player', Music, () => '', true],
   ['clock', 'Jam', Clock, () => '', true],
   ['snake', 'Snake', Snake, () => '', true],

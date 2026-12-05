@@ -837,6 +837,31 @@ def archive_path(rel):
     return path
 
 
+def pi_fs_list(path):
+    """Real directory listing on the Pi itself, for the Hub's file Explorer screen - unlike
+    archive_list() above (which only ever walks the app's own ~/PiLink folder), this one
+    browses anywhere the hub's user account can read, starting from "/"."""
+    root = "/"
+    p = os.path.realpath(path) if path else root
+    if not os.path.isdir(p):
+        return {"ok": False, "error": "bukan folder: " + p}
+    try:
+        names = os.listdir(p)
+    except OSError as e:
+        return {"ok": False, "error": str(e)}
+    dirs, files = [], []
+    for name in sorted(names, key=str.lower):
+        full = os.path.join(p, name)
+        try:
+            is_dir = os.path.isdir(full)
+            size = 0 if is_dir else os.path.getsize(full)
+        except OSError:
+            continue
+        (dirs if is_dir else files).append({"name": name, "dir": is_dir, "size": size})
+    parent = "" if p == root else (os.path.dirname(p.rstrip("/")) or "/")
+    return {"ok": True, "path": p, "parent": parent, "entries": dirs + files}
+
+
 def archive_list():
     os.makedirs(ARCHIVE_DIR, exist_ok=True)
     rows = []
@@ -1001,6 +1026,10 @@ class Hub:
             return skill_delete(body["name"])
         if path == "/api/skills":
             return {"ok": True, "skills": skill_list()}
+        if path == "/api/pi_fs":
+            return pi_fs_list(body.get("path", ""))
+        if path == "/api/phone_fs":
+            return self.dev.request({"cmd": "fs_list", "path": body.get("path", "")})
         if path == "/api/archive":
             if body.get("delete"):
                 try:

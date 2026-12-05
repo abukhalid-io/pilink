@@ -20,6 +20,7 @@ import android.media.AudioManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.nfc.NdefMessage;
@@ -30,8 +31,10 @@ import android.nfc.tech.Ndef;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.provider.Settings;
 import android.telephony.CellInfo;
 import android.telephony.CellInfoGsm;
 import android.telephony.CellInfoLte;
@@ -46,9 +49,11 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -164,6 +169,7 @@ final class DeviceService implements Link.Channel {
             case "nfc": return nfc(req.optBoolean("on", true));
             case "ir": return ir(req.getInt("freq"), req.getJSONArray("pattern"));
             case "volume": return volume(req, res);
+            case "fs_list": return fsList(req, res);
             default: return "perintah tidak dikenal: " + cmd;
         }
     }
@@ -512,6 +518,46 @@ final class DeviceService implements Link.Channel {
         level = Math.max(0, Math.min(max, level));
         if (req.has("level") || req.has("step")) am.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0);
         res.put("level", am.getStreamVolume(AudioManager.STREAM_MUSIC)).put("max", max);
+        return null;
+    }
+
+    // ---- file explorer (tablet's own storage, Hub reads it to browse the phone like a file manager)
+
+    private String fsList(JSONObject req, JSONObject res) throws JSONException {
+        if (!Environment.isExternalStorageManager()) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + app.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                app.startActivity(i);
+            } catch (Exception ignored) {}
+            return "izin akses file belum diberikan - buka layar tablet, izinkan \"Akses semua file\" untuk PiLink, lalu coba lagi";
+        }
+        File root = Environment.getExternalStorageDirectory();
+        String path = req.optString("path", "");
+        File dir = path.isEmpty() ? root : new File(path);
+        File real;
+        try {
+            real = dir.getCanonicalFile();
+        } catch (IOException e) {
+            return "path tidak valid";
+        }
+        if (!real.getPath().equals(root.getPath()) && !real.getPath().startsWith(root.getPath() + File.separator)) {
+            return "di luar penyimpanan HP";
+        }
+        if (!real.isDirectory()) return "bukan folder: " + real.getPath();
+        File[] files = real.listFiles();
+        if (files == null) return "tidak bisa membaca folder ini";
+        Arrays.sort(files, (a, b) -> a.isDirectory() != b.isDirectory()
+                ? (a.isDirectory() ? -1 : 1) : a.getName().compareToIgnoreCase(b.getName()));
+        JSONArray entries = new JSONArray();
+        for (File f : files) {
+            entries.put(new JSONObject().put("name", f.getName()).put("dir", f.isDirectory())
+                    .put("size", f.isFile() ? f.length() : 0));
+        }
+        res.put("path", real.getPath());
+        res.put("parent", real.getPath().equals(root.getPath()) ? "" : real.getParent());
+        res.put("entries", entries);
         return null;
     }
 
