@@ -115,22 +115,6 @@ function boxOutline(x, y, w, h) {
   g.fillRect(x, y, 1, h); g.fillRect(x + w - 1, y, 1, h);
 }
 
-// A comic-style speech bubble: white interior, thin black border. The tail is just two
-// lines off the bubble's left edge, from (ax,ay) and (bx,by) (both at x == the bubble's
-// own x) converging on the tip (tx,ty) (e.g. the dolphin's mouth) - a plain chevron
-// pointer, not a filled wedge, so there's no separate shape to seam against the border.
-function speechBubble(x, y, w, h, ax, ay, bx, by, tx, ty) {
-  g.fillStyle = INK;
-  g.beginPath(); g.roundRect(x, y, w, h, 10); g.fill();
-  g.fillStyle = PAPER;
-  g.beginPath(); g.roundRect(x + 2, y + 2, w - 4, h - 4, 8); g.fill();
-  g.strokeStyle = INK;
-  g.lineWidth = 2;
-  g.beginPath(); g.moveTo(ax, ay); g.lineTo(tx, ty); g.lineTo(bx, by); g.stroke();
-  g.fillStyle = INK;
-}
-
-
 function rr(x, y, w, h, r) {
   g.beginPath();
   g.roundRect(x, y, w, h, r);
@@ -139,55 +123,47 @@ function rr(x, y, w, h, r) {
 
 const PAPER = '#fff', INK = '#000';
 
-// 10x10 icons, drawn for this hub.
-// Every menu icon is drawn as a small vector glyph (stroked lines/arcs) in a 10x10 local box,
-// not a pixel/bitmap grid - so it stays smooth (anti-aliased) at any size, matching the text
-// instead of clashing with it the way a scaled-up pixel-art icon does.
+// Menu icons, traced from the Lucide icon pack (ISC-licensed, lucide.dev) at its native 24x24
+// box, then redrawn here via Path2D - a proper icon pack instead of hand-drawn glyphs, still
+// pure vector so it stays smooth (anti-aliased) at any size, matching the text next to it.
 const ICON_PATHS = {
-  camera: g => { g.strokeRect(1, 3, 8, 5.5); g.beginPath(); g.moveTo(3.3, 3); g.lineTo(4, 1.6); g.lineTo(6, 1.6); g.lineTo(6.7, 3); g.stroke(); circ(g, 5, 5.8, 1.7); },
-  mic: g => { rr2(g, 3.8, 1, 2.4, 4.5, 1.2); g.beginPath(); g.moveTo(2, 5.2); g.bezierCurveTo(2, 7.3, 3.3, 8.3, 5, 8.3); g.bezierCurveTo(6.7, 8.3, 8, 7.3, 8, 5.2); g.stroke(); line(g, 5, 8.3, 5, 9.4); },
-  gps: g => { g.beginPath(); g.moveTo(5, 1.2); g.bezierCurveTo(7.2, 1.2, 8.3, 2.7, 8.3, 4.3); g.bezierCurveTo(8.3, 6.3, 5, 9.4, 5, 9.4); g.bezierCurveTo(5, 9.4, 1.7, 6.3, 1.7, 4.3); g.bezierCurveTo(1.7, 2.7, 2.8, 1.2, 5, 1.2); g.stroke(); circ(g, 5, 4.3, 1.3); },
-  cell: g => { [[2, 7, 2], [4, 5.5, 3.5], [6, 4, 5], [8, 2.5, 6.5]].forEach(([x, y, h]) => g.strokeRect(x - 0.7, y, 1.4, h)); },
-  wifi: g => { [1.3, 2.6, 3.9].forEach(r => { g.beginPath(); g.arc(5, 8.2, r, Math.PI * 1.22, Math.PI * 1.78, true); g.stroke(); }); dot(g, 5, 8.2, 0.55); },
-  bt: g => { g.beginPath(); g.moveTo(5, 1.4); g.lineTo(7, 3.1); g.lineTo(3.4, 5); g.lineTo(7, 6.9); g.lineTo(5, 8.6); g.lineTo(5, 1.4); g.stroke(); line(g, 3.1, 3.1, 6.9, 6.9); },
-  nfc: g => { [1.6, 3.1, 4.6].forEach(r => { g.beginPath(); g.arc(2, 8, r, -Math.PI / 2.3, Math.PI / 2.3); g.stroke(); }); dot(g, 2, 8, 0.5); },
-  ir: g => { [1.4, 2.7, 4].forEach(r => { g.beginPath(); g.arc(1.4, 5, r, -Math.PI / 3.2, Math.PI / 3.2); g.stroke(); }); dot(g, 1.4, 5, 0.5); },
-  sensor: g => { rr2(g, 3, 3, 4, 4, 1); dot(g, 5, 5, 0.8); [2, 3.5, 5, 6.5, 8].forEach(x => { line(g, x, 1.3, x, 3); line(g, x, 7, x, 8.7); }); },
-  globe: g => { circ(g, 5, 5, 3.8); g.beginPath(); g.ellipse(5, 5, 1.6, 3.8, 0, 0, 7); g.stroke(); line(g, 1.2, 5, 8.8, 5); },
-  speaker: g => { g.beginPath(); g.moveTo(1.6, 3.8); g.lineTo(3.6, 3.8); g.lineTo(6, 1.8); g.lineTo(6, 8.2); g.lineTo(3.6, 6.2); g.lineTo(1.6, 6.2); g.closePath(); g.stroke(); [[7, 1.2], [8.2, 1.7]].forEach(([r, a]) => { g.beginPath(); g.arc(6, 5, r, -a, a); g.stroke(); }); },
-  gear: g => { circ(g, 5, 5, 1.8); circ(g, 5, 5, 3.4); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; line(g, 5 + Math.cos(a) * 3.4, 5 + Math.sin(a) * 3.4, 5 + Math.cos(a) * 4.3, 5 + Math.sin(a) * 4.3); } },
-  info: g => { circ(g, 5, 5, 4); dot(g, 5, 3, 0.6); line(g, 5, 4.6, 5, 7.4); },
-  gpio: g => { rr2(g, 2.5, 2.5, 5, 5, 1); [3.5, 5, 6.5].forEach(x => { line(g, x, 0.8, x, 2.5); line(g, x, 7.5, x, 9.2); }); },
-  onewire: g => { line(g, 1.2, 5, 8.8, 5); [3, 5, 7].forEach(x => dot(g, x, 5, 0.75)); },
-  archive: g => { g.strokeRect(1.4, 3.2, 7.2, 5.4); line(g, 1.4, 3.2, 8.6, 3.2); line(g, 4, 5.4, 6, 5.4); g.beginPath(); g.moveTo(2.2, 3.2); g.lineTo(2.8, 1.6); g.lineTo(7.2, 1.6); g.lineTo(7.8, 3.2); g.stroke(); },
-  music: g => { circ(g, 3, 8); dot(g, 3, 8, 1.1); line(g, 4.1, 8, 4.1, 2); g.beginPath(); g.moveTo(4.1, 2); g.lineTo(7, 2.8); g.lineTo(7, 4.4); g.lineTo(4.1, 3.6); g.stroke(); },
-  clock: g => { circ(g, 5, 5, 4); line(g, 5, 5, 5, 2.3); line(g, 5, 5, 6.8, 6); },
-  snake: g => { g.beginPath(); g.moveTo(1.5, 6.5); g.lineTo(1.5, 3.5); g.lineTo(4.5, 3.5); g.lineTo(4.5, 6.5); g.lineTo(7.5, 6.5); g.lineTo(7.5, 4.3); g.stroke(); dot(g, 7.9, 3.3, 0.6); },
-  uart: g => { g.beginPath(); g.moveTo(1.4, 2.5); g.lineTo(3.6, 5); g.lineTo(1.4, 7.5); g.stroke(); g.beginPath(); g.moveTo(4.6, 2.5); g.lineTo(6.8, 5); g.lineTo(4.6, 7.5); g.stroke(); line(g, 4.6, 8.6, 8.6, 8.6); },
-  ai: g => { star(g, 5, 5, 3.6); star(g, 8, 2.4, 1.4); },
-  chat: g => { rr2(g, 1.3, 1.6, 7.4, 5, 1.4); g.beginPath(); g.moveTo(3.4, 6.6); g.lineTo(3, 8.6); g.lineTo(5.2, 6.6); g.stroke(); },
-  sys: g => { g.beginPath(); g.moveTo(1, 5.5); g.lineTo(3, 5.5); g.lineTo(4, 2); g.lineTo(5.6, 8.5); g.lineTo(6.6, 5.5); g.lineTo(9, 5.5); g.stroke(); },
-  folder: g => { g.beginPath(); g.moveTo(1.2, 3); g.lineTo(4, 3); g.lineTo(4.8, 4); g.lineTo(8.8, 4); g.lineTo(8.8, 8); g.lineTo(1.2, 8); g.closePath(); g.stroke(); },
+  camera: { paths: ['M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z'], circles: [[12, 13, 3]] },
+  mic: { paths: ['M12 19v3', 'M19 10v2a7 7 0 0 1-14 0v-2'], rects: [[9, 2, 6, 13, 3]] },
+  gps: { paths: ['M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0'], circles: [[12, 10, 3]] },
+  cell: { paths: ['M2 20h.01', 'M7 20v-4', 'M12 20v-8', 'M17 20V8', 'M22 4v16'] },
+  wifi: { paths: ['M12 20h.01', 'M2 8.82a15 15 0 0 1 20 0', 'M5 12.859a10 10 0 0 1 14 0', 'M8.5 16.429a5 5 0 0 1 7 0'] },
+  bt: { paths: ['m7 7 10 10-5 5V2l5 5L7 17'] },
+  nfc: { paths: ['M6 8.32a7.43 7.43 0 0 1 0 7.36', 'M9.46 6.21a11.76 11.76 0 0 1 0 11.58', 'M12.91 4.1a15.91 15.91 0 0 1 .01 15.8', 'M16.37 2a20.16 20.16 0 0 1 0 20'] },
+  ir: { paths: ['M16.247 7.761a6 6 0 0 1 0 8.478', 'M19.075 4.933a10 10 0 0 1 0 14.134', 'M4.925 19.067a10 10 0 0 1 0-14.134', 'M7.753 16.239a6 6 0 0 1 0-8.478'], circles: [[12, 12, 2]] },
+  sensor: { paths: ['M12 20v2', 'M12 2v2', 'M17 20v2', 'M17 2v2', 'M2 12h2', 'M2 17h2', 'M2 7h2', 'M20 12h2', 'M20 17h2', 'M20 7h2', 'M7 20v2', 'M7 2v2'], rects: [[4, 4, 16, 16, 2], [8, 8, 8, 8, 1]] },
+  globe: { paths: ['M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20', 'M2 12h20'], circles: [[12, 12, 10]] },
+  speaker: { paths: ['M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z', 'M16 9a5 5 0 0 1 0 6', 'M19.364 18.364a9 9 0 0 0 0-12.728'] },
+  gear: { paths: ['M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915'], circles: [[12, 12, 3]] },
+  info: { paths: ['M12 16v-4', 'M12 8h.01'], circles: [[12, 12, 10]] },
+  gpio: { paths: ['M11 9h4a2 2 0 0 0 2-2V3', 'M7 21v-4a2 2 0 0 1 2-2h4'], rects: [[3, 3, 18, 18, 2]], circles: [[9, 9, 2], [15, 15, 2]] },
+  onewire: { lines: [[3, 12, 9, 12], [15, 12, 21, 12]], circles: [[12, 12, 3]] },
+  archive: { paths: ['M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8', 'M10 12h4'], rects: [[2, 3, 20, 5, 1]] },
+  music: { paths: ['M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19'], circles: [[18, 16, 3], [6, 19, 3]] },
+  clock: { paths: ['M12 6v6l4 2'], circles: [[12, 12, 10]] },
+  snake: { paths: ['M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5'], lines: [[6, 11, 10, 11], [8, 9, 8, 13], [15, 12, 15.01, 12], [18, 10, 18.01, 10]] },
+  uart: { paths: ['M12 19h8', 'm4 17 6-6-6-6'] },
+  ai: { paths: ['M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z', 'M20 2v4', 'M22 4h-4'], circles: [[4, 20, 2]] },
+  chat: { paths: ['M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719'] },
+  sys: { paths: ['M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2'] },
+  folder: { paths: ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'] },
 };
-function line(g, x1, y1, x2, y2) { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); }
-function circ(g, x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); }
-function dot(g, x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
-function rr2(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); g.stroke(); }
-function star(g, cx, cy, r) {
-  g.beginPath();
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2;
-    g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-    const a2 = a + Math.PI / 4;
-    g.lineTo(cx + Math.cos(a2) * r * 0.32, cy + Math.sin(a2) * r * 0.32);
-  }
-  g.closePath(); g.fill();
-}
 
 function drawIconPath(name, lw) {
-  if (!ICON_PATHS[name]) return;
-  g.strokeStyle = g.fillStyle; g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round';
-  ICON_PATHS[name](g);
+  const ic = ICON_PATHS[name];
+  if (!ic) return;
+  g.save();
+  g.scale(10 / 24, 10 / 24);   // Lucide's native 24x24 box, scaled into this hub's 10x10 icon slot
+  g.strokeStyle = g.fillStyle; g.lineWidth = lw * 2.4; g.lineCap = 'round'; g.lineJoin = 'round';
+  (ic.paths || []).forEach(d => g.stroke(new Path2D(d)));
+  (ic.circles || []).forEach(([cx, cy, r]) => { g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke(); });
+  (ic.rects || []).forEach(([x, y, w, h, r]) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); g.stroke(); });
+  (ic.lines || []).forEach(([x1, y1, x2, y2]) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); });
+  g.restore();
 }
 
 function icon(name, x, y) {
@@ -1155,28 +1131,47 @@ async function savePendingSkill() {
 const AiChat = List('Chat AI', () => [], {
   tick: true,
   draw() {
-    // A rounded input bar along the bottom, the dolphin at the left above it, and the
-    // speech bubble filling the rest of the row to the right (not spanning the full width).
+    // An ordinary chat layout: stacked message bubbles (newest at the bottom, scrolled
+    // up off-screen once there's too much history), a rounded input bar along the bottom,
+    // and - only while waiting for a reply - a small avatar with an animated mouth.
     const ih = 20, ix = 4, iw = W - 8, iy = SOFT_Y - ih - 4;
-    const fw = 100, fx = 4, fy = LIST_Y + 2, fh = iy - 6 - fy;
-    const a = busy ? ANIMS.furippaTalk : ANIMS.furippa1, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
-    let mouthX = fx + fw - 6, mouthY = fy + fh / 2;   // roughly where the mouth is once the image loads
-    if (im.complete && im.naturalWidth) {
-      const scale = Math.min((fw - 8) / im.naturalWidth, (fh - 8) / im.naturalHeight, 2.2);
-      const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
-      const dx = fx + ((fw - w) >> 1), dy = fy + ((fh - h) >> 1);
-      g.imageSmoothingEnabled = true;
-      g.drawImage(inverted(im), dx, dy, w, h);
-      mouthX = dx + w * 0.8; mouthY = dy + h * 0.68;
+    const top = LIST_Y + 4, bottom = iy - 6;
+    const msgs = S.aiSkill ? [{ role: 'assistant', content: 'Skill: ' + S.aiSkill.name + '\n' + S.aiSkill.code }] : (S.aiChat || []);
+
+    if (!msgs.length) {
+      if (!busy) text('Tekan KIRIM untuk mulai ngobrol', W / 2, (top + bottom) / 2, 'center');
+    } else {
+      const maxBubbleW = Math.floor(W * 0.68);
+      const built = [];
+      let y = bottom;
+      for (let i = msgs.length - 1; i >= 0 && y > top; i--) {
+        const mine = msgs[i].role === 'user';
+        let lines = wrap(msgs[i].content, maxBubbleW - 16);
+        if (!lines.length) lines = [''];
+        const bw = Math.min(maxBubbleW, Math.max(...lines.map(l => textW(l))) + 16);
+        const bh = lines.length * 14 + 10;
+        y -= bh;
+        if (y < top) break;
+        built.push({ mine, lines, bw, bh, y });
+        y -= 6;
+      }
+      built.reverse().forEach(b => {
+        const bx = b.mine ? W - 6 - b.bw : 6;
+        if (b.mine) { g.fillStyle = INK; rr(bx, b.y, b.bw, b.bh, 8); g.fillStyle = PAPER; }
+        else { g.fillStyle = INK; g.lineWidth = 1; g.beginPath(); g.roundRect(bx, b.y, b.bw, b.bh, 8); g.stroke(); }
+        b.lines.forEach((l, li) => text(l, bx + 8, b.y + 14 + li * 14));
+        g.fillStyle = INK;
+      });
     }
-    const bx = fx + fw + 6, by = fy, bw = W - 4 - bx, bh = fh;
-    speechBubble(bx, by, bw, bh, bx, by + bh * 0.4, bx, by + bh * 0.4 + 16, mouthX, mouthY);
-    const last = (S.aiChat || [])[(S.aiChat || []).length - 1];
-    const msg = S.aiSkill ? ('Skill: ' + S.aiSkill.name + '\n' + S.aiSkill.code)
-      : last ? (last.role === 'user' ? 'Anda: ' : '') + last.content : 'Tekan KIRIM untuk mulai ngobrol';
-    const maxLines = Math.floor((bh - 16) / 16);
-    let y = by + 16;
-    wrap(msg, bw - 20).slice(0, maxLines).forEach(l => { text(l, bx + 10, y); y += 16; });
+
+    if (busy) {
+      const a = ANIMS.furippaTalk, im = a.img[a.order[Math.floor(performance.now() * a.fps / 1000) % a.order.length]];
+      if (im.complete && im.naturalWidth) {
+        const h2 = 22, w2 = im.naturalWidth * (h2 / im.naturalHeight);
+        g.imageSmoothingEnabled = true;
+        g.drawImage(inverted(im), 6, iy - h2 - 4, w2, h2);
+      }
+    }
 
     g.fillStyle = INK; rr(ix, iy, iw, ih, 8);
     g.fillStyle = PAPER; rr(ix + 1, iy + 1, iw - 2, ih - 2, 7);
