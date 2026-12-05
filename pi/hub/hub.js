@@ -173,6 +173,14 @@ function icon(name, x, y) {
   });
 }
 
+// Same 10x10 glyph, scaled up and centered at (cx, cy) - for the Home carousel's big icons.
+function iconScaled(name, cx, cy, scale) {
+  const half = 5 * scale;
+  ICONS[name].forEach((row, r) => {
+    for (let c = 0; c < 10; c++) if (row[c] === '#') g.fillRect(cx - half + c * scale, cy - half + r * scale, scale, scale);
+  });
+}
+
 // ------------------------------------------------------------------ state ---
 
 const S = {
@@ -220,6 +228,8 @@ const TUNES = {
   success: [['c5', 50], ['e5', 50], ['g5', 50], ['c6', 50]],
   semi: [['c4', 50], ['e4', 50], ['g4', 50], [null, 50], ['c5', 50]],
   error: [['c5', 100], [null, 100], ['c5', 100]],
+  move: [['b5', 12]],                       // a single short tick, like Flipper's own menu-scroll click
+  select: [['e5', 18], ['c6', 24]],         // a slightly longer two-note blip, for opening an app
 };
 let actx = null;
 
@@ -1243,10 +1253,30 @@ const APPS = [
   ['info', 'Info', Info, () => '', true],
 ];
 
+// The main menu, as a horizontal carousel (ref: Flipper Zero's own app menu) rather than a list -
+// one app centered and drawn big, its neighbors smaller to either side, scrolled with left/right.
 const Home = List('PiLink', () => APPS.map(([ic, label, scr, val, offline]) => ({
   icon: ic, label, value: val(),
   act: () => (offline || S.connected ? open(scr) : say(S.daemon ? 'Tablet belum tersambung. Buka aplikasi PiLink di tablet.' : 'PiLink tidak berjalan di Pi.')),
-})), { soft: () => [] });
+})), {
+  soft: () => [],
+  draw() {
+    const items = this.rows(), n = items.length, cy = Math.round(LIST_Y + (SOFT_Y - LIST_Y) / 2) - 8, gap = 118;
+    for (const off of [-1, 0, 1]) {
+      const i = ((this.sel + off) % n + n) % n, it = items[i], x = W / 2 + off * gap, mid = off === 0;
+      if (mid) { boxOutline(x - 56, cy - 58, 112, 116); boxOutline(x - 54, cy - 56, 108, 112); }
+      iconScaled(it.icon, x, cy - (mid ? 16 : 10), mid ? 4 : 2.2);
+      wrap(it.label, mid ? 100 : 66).slice(0, 2).forEach((l, li) => text(l, x, cy + (mid ? 44 : 28) + li * 14, 'center'));
+    }
+  },
+  key(k) {
+    const n = this.rows().length;
+    if (k === 'left') { this.sel = (this.sel - 1 + n) % n; beep('move'); return true; }
+    if (k === 'right') { this.sel = (this.sel + 1) % n; beep('move'); return true; }
+    if (k === 'ok') { const it = this.rows()[this.sel]; beep('select'); it.act(); return true; }
+    return false;
+  },
+});
 
 // ---------------------------------------------------------------- mascot ---
 // The Flipper Zero dolphin (animations from flipperdevices/flipperzero-firmware, GPL-3.0, see
