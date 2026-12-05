@@ -1131,7 +1131,9 @@ const AiChat = List('Chat AI', () => [], {
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
       const dx = fx + ((fw - w) >> 1), dy = fy + ((fh - h) >> 1);
       g.imageSmoothingEnabled = false;
-      g.drawImage(im, dx, dy, w, h);
+      g.filter = 'invert(1)';   // sprite is white-body/black-ink; invert so render()'s dark-bg/
+      g.drawImage(im, dx, dy, w, h);   // orange-ink threshold still reads it as a filled orange character
+      g.filter = 'none';
       mouthX = dx + w * 0.8; mouthY = dy + h * 0.68;
     }
     const bx = fx + fw + 6, by = fy, bw = W - 4 - bx, bh = fh;
@@ -1286,7 +1288,9 @@ function drawMascot() {
   if (im.complete && im.naturalWidth) {
     const w = im.naturalWidth * 2, h = im.naturalHeight * 2;
     g.imageSmoothingEnabled = false;
-    g.drawImage(im, (W - w) >> 1, LIST_Y + 4 + ((160 - h) >> 1), w, h);
+    g.filter = 'invert(1)';   // sprite is white-body/black-ink; invert so render()'s dark-bg/
+    g.drawImage(im, (W - w) >> 1, LIST_Y + 4 + ((160 - h) >> 1), w, h);   // orange-ink threshold reads it right
+    g.filter = 'none';
   }
   text(!S.connected ? 'Menunggu tablet...' : 'Tekan apa saja untuk ke menu', W >> 1, 194, 'center');
 }
@@ -1303,7 +1307,9 @@ function dolphinPanel(headerIcon, headerTitle) {
     const scale = Math.min((dw - 8) / im.naturalWidth, (SOFT_Y - LIST_Y - 8) / im.naturalHeight, 2.2);
     const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
     g.imageSmoothingEnabled = false;
-    g.drawImage(im, 4 + ((dw - 8 - w) >> 1), LIST_Y + 4 + ((SOFT_Y - LIST_Y - 8 - h) >> 1), w, h);
+    g.filter = 'invert(1)';   // sprite is white-body/black-ink; invert so render()'s dark-bg/
+    g.drawImage(im, 4 + ((dw - 8 - w) >> 1), LIST_Y + 4 + ((SOFT_Y - LIST_Y - 8 - h) >> 1), w, h);   // orange-ink threshold reads it right
+    g.filter = 'none';
   }
   const px = dw + 6, pw = W - px - 4, py = LIST_Y, ph = SOFT_Y - LIST_Y;
   boxOutline(px, py, pw, ph);
