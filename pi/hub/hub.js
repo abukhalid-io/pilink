@@ -13,7 +13,10 @@ const camCanvas = document.createElement('canvas');
 camCanvas.width = CAM_W; camCanvas.height = CAM_H;
 const ink = document.createElement('canvas');
 ink.width = W; ink.height = H;
-const g = ink.getContext('2d', { willReadFrequently: true });
+let g = ink.getContext('2d', { willReadFrequently: true });   // let: captureContent() repoints it briefly
+const snap = document.createElement('canvas');
+snap.width = W; snap.height = H;
+const snapCtx = snap.getContext('2d', { willReadFrequently: true });
 
 // ---------------------------------------------------------------- drawing ---
 
@@ -157,6 +160,8 @@ const S = {
 };
 let stack = [], toast = null, busy = null, camImg = null, dirty = true;
 let lastInput = performance.now();
+let transition = null;           // slide animation between menu screens, see captureBand/startTransition
+const TRANS_MS = 160;
 
 const cur = () => stack[stack.length - 1];
 const on = name => !!(S.info && S.info.on && S.info.on[name]);
@@ -1301,6 +1306,65 @@ function drawCard(lines) {
   lines.forEach((t, i) => text(t, W >> 1, y + 17 + i * 16, 'center'));
 }
 
+// Rotating-arc spinner, like qFlipper's install/update progress indicator.
+function drawSpinner(cx, cy, r) {
+  const n = 8, lit = Math.floor(performance.now() / 100) % n;
+  for (let i = 0; i < n; i++) {
+    const d = (lit - i + n) % n;
+    if (d > 3) continue;
+    const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+    g.globalAlpha = 1 - d / 4;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(cx + Math.cos(a) * (r - 4), cy + Math.sin(a) * (r - 4));
+    g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+
+function drawBusyCard(msg) {
+  flushText();
+  const w = 240, h = 48, x = (W - w) >> 1, y = (H - h) >> 1;
+  rr(x - 2, y - 2, w + 4, h + 4, 7);
+  g.fillStyle = PAPER; rr(x, y, w, h, 5);
+  g.fillStyle = INK; rr(x + 2, y + 2, w - 4, h - 4, 4);
+  g.fillStyle = PAPER; rr(x + 3, y + 3, w - 6, h - 6, 3);
+  g.fillStyle = INK;
+  drawSpinner(x + 28, y + h / 2, 11);
+  text(msg, x + 48, y + h / 2 + 4);
+}
+
+// Grabs the LIST_Y..SOFT_Y content band of a rendered canvas as a small
+// standalone canvas, for use as a slide-transition frame (drawImage, not
+// putImageData, so it still respects the clip region at composite time).
+function captureBand(canvas) {
+  const c = document.createElement('canvas');
+  c.width = W; c.height = SOFT_Y - LIST_Y;
+  c.getContext('2d').drawImage(canvas, 0, LIST_Y, W, SOFT_Y - LIST_Y, 0, 0, W, SOFT_Y - LIST_Y);
+  return c;
+}
+
+// Renders screen s's content into the offscreen snap canvas (briefly
+// repointing g at it) and returns its content band, without touching
+// whatever is currently on screen.
+function captureContent(s) {
+  const prevG = g;
+  g = snapCtx;
+  g.fillStyle = PAPER; g.fillRect(0, 0, W, H);
+  g.fillStyle = INK;
+  if (s.draw) s.draw(); else drawList(s);
+  flushText();
+  const band = captureBand(snap);
+  g = prevG;
+  return band;
+}
+
+function startTransition(fromBand, toScreen, dir) {
+  transition = { from: fromBand, to: captureContent(toScreen), start: performance.now(), dir };
+  dirty = true;
+}
+
 let shownSoft = '';
 function render() {
   const s = cur(), soft = s.soft();
@@ -1308,10 +1372,20 @@ function render() {
   g.fillStyle = INK;
   drawStatus(s);
   const resting = idle();
-  if (resting) drawMascot(); else if (s.draw) s.draw(); else drawList(s);
+  if (transition) {
+    const t = Math.min(1, (performance.now() - transition.start) / TRANS_MS);
+    const e = 1 - Math.pow(1 - t, 2);   // Easing.OutQuad
+    const off = Math.round(transition.dir * (1 - e) * W);
+    g.save();
+    g.beginPath(); g.rect(0, LIST_Y, W, SOFT_Y - LIST_Y); g.clip();
+    g.drawImage(transition.from, off - transition.dir * W, LIST_Y);
+    g.drawImage(transition.to, off, LIST_Y);
+    g.restore();
+    if (t >= 1) transition = null;
+  } else if (resting) drawMascot(); else if (s.draw) s.draw(); else drawList(s);
   drawSoft(resting ? [] : soft);
   if (S.hubDown) drawCard(['Hub di Pi berhenti.', 'Tutup jendela ini lalu buka', 'PiLink Hub dari menu.']);
-  else if (busy) drawCard([busy]);
+  else if (busy) drawBusyCard(busy);
   else if (toast) drawCard(toast.lines);
   flushText();
   const img = g.getImageData(0, 0, W, H), d = img.data;
@@ -1333,6 +1407,7 @@ function render() {
 function loop() {
   if (toast && performance.now() > toast.until) { toast = null; dirty = true; }
   if (cur().tick) dirty = true;
+  if (transition || busy) dirty = true;
   if (dirty) { dirty = false; render(); }
   requestAnimationFrame(loop);
 }
@@ -1340,15 +1415,20 @@ function loop() {
 // ------------------------------------------------------------------ input ---
 
 function open(s) {
+  const fromBand = (stack.length > 0 && !busy && !toast && !idle()) ? captureBand(ink) : null;
   s.sel = 0; s.top = 0;
   stack.push(s);
   if (s.enter) s.enter();
+  if (fromBand) startTransition(fromBand, s, 1);
   dirty = true;
 }
 
 function pop() {
+  const fromBand = (stack.length > 1 && !busy && !toast && !idle()) ? captureBand(ink) : null;
   const s = stack.pop();
   if (s.leave) s.leave();
+  if (fromBand) startTransition(fromBand, cur(), -1);
+  dirty = true;
 }
 
 // Show which physical button a key or tap stands for.
