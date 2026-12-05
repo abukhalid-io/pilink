@@ -341,7 +341,7 @@ async function poll() {
 
 // ---------------------------------------------------------------- screens ---
 
-const BACK = { label: 'KEMBALI', fn: () => press('back') };
+const BACK = { label: 'BACK', fn: () => press('back') };
 
 function List(title, rows, opts = {}) {
   return Object.assign({ title, rows, sel: 0, top: 0, soft: () => [BACK] }, opts);
@@ -373,7 +373,7 @@ function Picker(title, items, cb) {
 }
 
 function toggleSoft(name) {
-  return { label: on(name) ? 'MATIKAN' : 'NYALAKAN', fn: () => setFeature(name, !on(name)) };
+  return { label: on(name) ? 'TURN OFF' : 'TURN ON', fn: () => setFeature(name, !on(name)) };
 }
 
 function Feature(title, name, lines) {
@@ -405,7 +405,7 @@ const Camera = List('Kamera', () => [], {
     if (k === 'ok') { setFeature('camera', !on('camera')); return true; }
     return k === 'up' || k === 'down' || k === 'right';
   },
-  soft: () => [BACK, toggleSoft('camera'), { label: 'BALIK', fn: flipCamera }],
+  soft: () => [BACK, toggleSoft('camera'), { label: 'FLIP', fn: flipCamera }],
 });
 
 const Mic = List('Mikrofon', () => [], {
@@ -452,7 +452,7 @@ const Gps = List('GPS', () => {
 }, {
   enter: () => gps(true),
   leave: () => { if (S.gpsOn) gps(false); },
-  soft: () => [BACK, null, { label: S.gpsOn ? 'MATIKAN' : 'NYALAKAN', fn: () => gps(!S.gpsOn) }],
+  soft: () => [BACK, null, { label: S.gpsOn ? 'TURN OFF' : 'TURN ON', fn: () => gps(!S.gpsOn) }],
 });
 
 async function readCell() {
@@ -472,7 +472,7 @@ const Cell = List('Seluler', () => {
     { label: 'Sinyal', value: (c.level == null ? '-' : c.level + '/4') + (c.dbm == null ? '' : ' ' + c.dbm + ' dBm') },
     ...cells.map(x => ({ label: (x.registered ? '* ' : '') + x.type + ' ' + (x.id == null ? '' : x.id), value: num(x.dbm, 0, ' dBm') })),
   ];
-}, { enter: readCell, soft: () => [BACK, null, { label: 'ULANGI', fn: readCell }] });
+}, { enter: readCell, soft: () => [BACK, null, { label: 'RETRY', fn: readCell }] });
 
 async function scanWifi() {
   const r = await cmd({ cmd: 'wifi', scan: true }, 'Memindai WiFi...');
@@ -539,16 +539,16 @@ const Wifi = List('WiFi', () => {
     const c = w.current;
     rows.push({ label: '> ' + c.ssid, value: c.rssi + ' dBm', act: () => open(Detail(c.ssid, [
       ['Status', 'Tersambung'], ['BSSID', c.bssid], ['Sinyal', c.rssi + ' dBm'], ['Frekuensi', c.freq + ' MHz'], ['Kecepatan', c.mbps + ' Mbps']],
-      [{ label: 'LACAK', fn: () => open(trackWifi(c.bssid, c.ssid)) }])) });
+      [{ label: 'TRACK', fn: () => open(trackWifi(c.bssid, c.ssid)) }])) });
   }
   [...w.networks].sort((a, b) => b.rssi - a.rssi).forEach(n => rows.push({
     label: (n.ssid || '(tersembunyi)'), value: n.rssi + (n.freq > 4000 ? ' 5G' : ' 2G'),
     act: () => open(Detail(n.ssid || '(tersembunyi)', [
       ['BSSID', n.bssid], ['Sinyal', n.rssi + ' dBm'], ['Frekuensi', n.freq + ' MHz'], ['Keamanan', n.secure ? 'Terkunci' : 'Terbuka']],
-      [{ label: 'LACAK', fn: () => open(trackWifi(n.bssid, n.ssid || '(tersembunyi)')) }])),
+      [{ label: 'TRACK', fn: () => open(trackWifi(n.bssid, n.ssid || '(tersembunyi)')) }])),
   }));
   return rows.length ? rows : [{ label: 'Tidak ada jaringan' }];
-}, { enter: scanWifi, soft: () => [BACK, null, { label: 'PINDAI', fn: scanWifi }] });
+}, { enter: scanWifi, soft: () => [BACK, null, { label: 'SCAN', fn: scanWifi }] });
 
 async function scanBt() {
   S.bt = {};
@@ -560,14 +560,14 @@ const Bt = List('Bluetooth', () => {
   const rows = [{ label: S.btScanning ? 'Memindai...' : 'Pindai selesai', value: Object.keys(S.bt).length + ' alat' }];
   S.bonded.forEach(d => rows.push({ label: d.name || d.address, value: 'pasangan',
     act: () => open(Detail(d.name || d.address, [['Alamat', d.address], ['Status', 'Sudah dipasangkan']],
-      [{ label: 'LACAK', fn: () => open(trackBt(d.address, d.name || d.address)) }])) }));
+      [{ label: 'TRACK', fn: () => open(trackBt(d.address, d.name || d.address)) }])) }));
   Object.values(S.bt).sort((a, b) => (b.rssi || -200) - (a.rssi || -200)).forEach(d => rows.push({
     label: d.name || d.address, value: d.rssi == null ? '' : d.rssi + ' dBm',
     act: () => open(Detail(d.name || d.address, [['Alamat', d.address], ['Sinyal', d.rssi + ' dBm'], ['Jenis', d.ble ? 'BLE' : 'Klasik']],
-      [{ label: 'LACAK', fn: () => open(trackBt(d.address, d.name || d.address)) }])),
+      [{ label: 'TRACK', fn: () => open(trackBt(d.address, d.name || d.address)) }])),
   }));
   return rows;
-}, { enter: scanBt, soft: () => [BACK, null, { label: 'PINDAI', fn: scanBt }] });
+}, { enter: scanBt, soft: () => [BACK, null, { label: 'SCAN', fn: scanBt }] });
 
 const Nfc = List('NFC', () => {
   if (!has('nfc')) return [{ label: 'Tablet ini tidak punya NFC' }];
@@ -618,7 +618,7 @@ const Ir = List('Inframerah', () => {
   if (S.irFiles === null) return rows.concat({ label: 'Membaca...' });
   if (!S.irFiles.length) return rows.concat({ label: 'Belum ada file .ir di' }, { label: S.irDir });
   return rows.concat(S.irFiles.map(f => ({ label: f, act: () => open(IrFile(f)) })));
-}, { enter: loadIr, soft: () => [BACK, null, { label: 'ULANGI', fn: loadIr }] });
+}, { enter: loadIr, soft: () => [BACK, null, { label: 'RETRY', fn: loadIr }] });
 
 function SensorDetail(name) {
   const axes = ['X', 'Y', 'Z', '4', '5', '6'];
@@ -716,7 +716,7 @@ const Info = List('Info', () => {
     { label: 'Bluetooth', value: yes('bt') }, { label: 'NFC', value: yes('nfc') }, { label: 'Inframerah', value: yes('ir') },
     { label: 'Kamera', value: yes('camera') }, { label: 'Sensor', value: (i.sensors || []).length + ' buah' },
   ]);
-}, { soft: () => [BACK, null, { label: 'SEGARKAN', fn: refreshInfo }] });
+}, { soft: () => [BACK, null, { label: 'REFRESH', fn: refreshInfo }] });
 
 // ---------------------------------------------------------------- GPIO ---
 
@@ -803,7 +803,7 @@ const Gpio = List('GPIO', () => {
       : p.mode === 'in' ? (p.value == null ? '' : (p.value ? 'HIGH' : 'LOW')) : '-',
     act: () => open(GpioPin(p.pin)),
   }));
-}, { enter: loadGpio, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadGpio }] });
+}, { enter: loadGpio, soft: () => [BACK, null, { label: 'REFRESH', fn: loadGpio }] });
 
 // ----------------------------------------------------------------- UART ---
 
@@ -848,7 +848,7 @@ const UartScreen = List('UART', () => [], {
     text('Baud: ' + S.uartBaud, W - 4, LIST_Y + 14, 'right');
   },
   enter: () => { S.uart = []; pollUart(); },
-  soft: () => [BACK, { label: 'KIRIM', fn: () => textPrompt('Ketik lalu Enter untuk kirim...', '', sendUart) }, { label: 'BAUD', fn: cycleBaud }],
+  soft: () => [BACK, { label: 'SEND', fn: () => textPrompt('Ketik lalu Enter untuk kirim...', '', sendUart) }, { label: 'BAUD', fn: cycleBaud }],
 });
 
 // -------------------------------------------------------------- 1-Wire ---
@@ -860,7 +860,7 @@ async function loadOnewire() {
 
 const Onewire = List('1-Wire', () => [], {
   enter: loadOnewire,
-  soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadOnewire }],
+  soft: () => [BACK, null, { label: 'REFRESH', fn: loadOnewire }],
   draw() {
     const r = S.onewire, p = dolphinPanel('onewire', '1-Wire');
     let y = p.y;
@@ -893,9 +893,9 @@ function ArchiveFile(path) {
     { label: 'Path', value: path },
   ], {
     soft: () => [BACK, null, {
-      label: 'HAPUS', fn: () => open(Picker('Hapus file?', [
-        { label: 'Batal', value: false },
-        { label: 'Hapus', value: true },
+      label: 'DELETE', fn: () => open(Picker('Hapus file?', [
+        { label: 'Cancel', value: false },
+        { label: 'Delete', value: true },
       ], async ok => {
         if (!ok) return;
         try { await api('/api/archive', { delete: path }); } catch (e) { say('Hub: ' + e.message); return; }
@@ -909,7 +909,7 @@ const Archive = List('Archive', () => {
   if (!S.archive) return [{ label: 'Membaca...' }];
   if (!S.archive.length) return [{ label: 'Belum ada file di' }, { label: S.archiveDir }];
   return S.archive.map(f => ({ label: f.path, value: (f.size / 1024).toFixed(1) + ' KB', act: () => open(ArchiveFile(f.path)) }));
-}, { enter: loadArchive, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadArchive }] });
+}, { enter: loadArchive, soft: () => [BACK, null, { label: 'REFRESH', fn: loadArchive }] });
 
 // ------------------------------------------------------------- Explorer ---
 // A real directory browser, like qFlipper's own Files tab (Internal Flash/SD Card) - one screen
@@ -944,7 +944,7 @@ function ExplorerDir(apiPath, path, label) {
     }));
   }, {
     enter: () => loadExplorerDir(apiPath, path, key),
-    soft: () => [BACK, null, { label: 'SEGARKAN', fn: () => loadExplorerDir(apiPath, path, key) }],
+    soft: () => [BACK, null, { label: 'REFRESH', fn: () => loadExplorerDir(apiPath, path, key) }],
   });
 }
 
@@ -1102,7 +1102,7 @@ const AiSettings = List('Pengaturan AI', () => {
     { label: 'API Key', value: c.has_key ? 'Sudah diisi' : 'Belum diisi', act: () => textPrompt('sk-...', '', v => saveAiConf({ api_key: v }), true) },
     ...(!c.provider || c.provider === 'custom' ? [{ label: 'Harus server gaya OpenAI' }, { label: '(chat completions)' }] : []),
   ];
-}, { enter: loadAiConf, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadAiConf }] });
+}, { enter: loadAiConf, soft: () => [BACK, null, { label: 'REFRESH', fn: loadAiConf }] });
 
 async function loadAiChat() {
   try { const r = await api('/api/ai_chat'); S.aiChat = r.history || []; } catch (e) { /* the hub-down card covers this */ }
@@ -1161,31 +1161,33 @@ const AiChat = List('Chat AI', () => [], {
     // One blank line of gap above the prompt row, plus another above that for the busy indicator.
     const transcriptBottomY = promptY - 28 - (busy ? 14 : 0);
 
-    if (!msgs.length) {
-      if (!busy) text('Tekan KIRIM untuk mulai ngobrol', 6, (top + promptY) / 2, 'left', TF);
-    } else {
-      const built = [];
-      let y = transcriptBottomY;
-      for (let i = msgs.length - 1; i >= 0 && y > top; i--) {
-        const prefix = msgs[i].role === 'user' ? '> ' : '';
-        const lines = wrap(prefix + msgs[i].content, W - 12, TF);
-        for (let li = lines.length - 1; li >= 0 && y > top; li--) { built.push({ text: lines[li], y }); y -= 14; }
-        y -= 2;
-      }
-      built.reverse().forEach(b => text(b.text, 6, b.y + 14, 'left', TF));
+    // No instructional hint text and no input placeholder - a terminal doesn't explain
+    // itself, it's just an empty prompt until something is typed.
+    const built = [];
+    let y = transcriptBottomY;
+    for (let i = msgs.length - 1; i >= 0 && y > top; i--) {
+      const prefix = msgs[i].role === 'user' ? '> ' : '';
+      const lines = wrap(prefix + msgs[i].content, W - 12, TF);
+      for (let li = lines.length - 1; li >= 0 && y > top; li--) { built.push({ text: lines[li], y }); y -= 14; }
+      y -= 2;
     }
+    built.reverse().forEach(b => text(b.text, 6, b.y + 14, 'left', TF));
 
     if (busy) text('...', 6, promptY - 14, 'left', TF);
 
-    // Skip the prompt line while the real HTML #uartbar input is open on top of it (KIRIM).
-    if (!document.getElementById('uartbar').classList.contains('show')) text('> Ketik pesan...', 6, promptY, 'left', TF);
+    // Skip the prompt line while the real HTML #uartbar input is open on top of it (KIRIM) -
+    // otherwise a bare '> ' with a blinking block cursor, the way an actual terminal prompt sits.
+    if (!document.getElementById('uartbar').classList.contains('show')) {
+      const blink = Math.floor(performance.now() / 500) % 2 === 0;
+      text('> ' + (blink ? '█' : ''), 6, promptY, 'left', TF);
+    }
   },
   enter: loadAiChat,
   soft: () => S.aiSkill
-    ? [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) },
-       { label: 'JALANKAN', fn: runPendingSkill }, { label: 'SIMPAN', fn: savePendingSkill },
-       { label: 'BERSIHKAN', fn: clearAiChat }]
-    : [BACK, { label: 'KIRIM', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'BERSIHKAN', fn: clearAiChat }],
+    ? [BACK, { label: 'SEND', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) },
+       { label: 'RUN', fn: runPendingSkill }, { label: 'SAVE', fn: savePendingSkill },
+       { label: 'CLEAR', fn: clearAiChat }]
+    : [BACK, { label: 'SEND', fn: () => textPrompt('Tulis pesan...', '', sendAiChat) }, { label: 'CLEAR', fn: clearAiChat }],
 });
 
 async function loadSkills() {
@@ -1212,8 +1214,8 @@ function SkillDetail(skill) {
   const rows = () => skill.code.split('\n').map(l => ({ label: l }));
   return List(skill.name, rows, {
     soft: () => [BACK,
-      { label: 'JALANKAN', fn: () => runSavedSkill(skill) },
-      { label: 'HAPUS', fn: () => deleteSavedSkill(skill) }],
+      { label: 'RUN', fn: () => runSavedSkill(skill) },
+      { label: 'DELETE', fn: () => deleteSavedSkill(skill) }],
   });
 }
 
@@ -1221,7 +1223,7 @@ const Skills = List('Skill Saya', () => {
   if (!S.skills) return [{ label: 'Membaca...' }];
   if (!S.skills.length) return [{ label: 'Belum ada skill tersimpan' }];
   return S.skills.map(s => ({ label: s.name, act: () => open(SkillDetail(s)) }));
-}, { enter: loadSkills, soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadSkills }] });
+}, { enter: loadSkills, soft: () => [BACK, null, { label: 'REFRESH', fn: loadSkills }] });
 
 const AiMenu = List('AI', () => [
   { label: 'Obrolan', act: () => open(AiChat) },
@@ -1247,7 +1249,7 @@ const SysStatsScreen = List('Status Pi', () => {
 }, {
   enter() { loadSysStats(); sysStatsTimer = setInterval(loadSysStats, 2000); },
   leave() { clearInterval(sysStatsTimer); sysStatsTimer = null; },
-  soft: () => [BACK, null, { label: 'SEGARKAN', fn: loadSysStats }],
+  soft: () => [BACK, null, { label: 'REFRESH', fn: loadSysStats }],
 });
 
 const APPS = [
